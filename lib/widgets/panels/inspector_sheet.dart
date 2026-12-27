@@ -27,7 +27,7 @@ class _InspectorSheetState extends State<InspectorSheet> {
     final node = editor.selectedNode;
 
     return Container(
-      height: 310,
+      height: 320,
       color: FroogTheme.surface.withOpacity(0.96),
       child: Column(
         children: [
@@ -230,7 +230,7 @@ class _InspectorSheetState extends State<InspectorSheet> {
             ],
           ),
 
-        if (node.type == NodeType.frame)
+        if (node.type == NodeType.frame) ...[
           FroogSection(
             title: 'Device Frame',
             children: [
@@ -265,6 +265,59 @@ class _InspectorSheetState extends State<InspectorSheet> {
               ),
             ],
           ),
+          FroogSection(
+            title: 'Layout Grid',
+            initiallyExpanded: node.frameGridType != FrameGridType.none,
+            children: [
+              FroogSegmented<FrameGridType>(
+                values: FrameGridType.values,
+                selected: node.frameGridType,
+                onChanged: (g) => editor.updateNode(
+                  node.copyWith(frameGridType: g),
+                  recordUndo: true,
+                  persist: true,
+                ),
+                itemBuilder: (g, isSel) => Text(
+                  switch (g) {
+                    FrameGridType.none => 'Off',
+                    FrameGridType.columns => 'Cols',
+                    FrameGridType.rows => 'Rows',
+                    FrameGridType.square => 'Grid',
+                  },
+                  style: FroogTheme.uiText(
+                    size: 10,
+                    color: isSel ? FroogTheme.textPrimary : FroogTheme.textSecondary,
+                  ),
+                ),
+              ),
+              if (node.frameGridType != FrameGridType.none) ...[
+                const SizedBox(height: 6),
+                FroogSlider(
+                  label: 'Count',
+                  value: node.frameGridCount.toDouble(),
+                  min: 2,
+                  max: 24,
+                  formatter: (v) => '${v.round()}',
+                  onChangeStart: editor.pushUndoSnapshot,
+                  onChanged: (v) => editor.updateNode(
+                    node.copyWith(frameGridCount: v.round()),
+                  ),
+                ),
+                FroogSlider(
+                  label: 'Opacity',
+                  value: node.frameGridOpacity * 100,
+                  min: 3,
+                  max: 40,
+                  formatter: (v) => '${v.round()}%',
+                  onChangeStart: editor.pushUndoSnapshot,
+                  onChanged: (v) => editor.updateNode(
+                    node.copyWith(frameGridOpacity: v / 100.0),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ],
 
         FroogSection(
           title: 'Position & Size',
@@ -362,10 +415,10 @@ class _InspectorSheetState extends State<InspectorSheet> {
 
         if (node.type == NodeType.polygon || node.type == NodeType.star)
           FroogSection(
-            title: node.type == NodeType.star ? 'Star Points' : 'Polygon Sides',
+            title: node.type == NodeType.star ? 'Star Geometry' : 'Polygon Sides',
             children: [
               FroogSlider(
-                label: 'Count',
+                label: node.type == NodeType.star ? 'Points' : 'Sides',
                 value: node.sides.toDouble(),
                 min: 3,
                 max: 12,
@@ -374,6 +427,18 @@ class _InspectorSheetState extends State<InspectorSheet> {
                 onChanged: (v) =>
                     editor.updateNode(node.copyWith(sides: v.round())),
               ),
+              if (node.type == NodeType.star)
+                FroogSlider(
+                  label: 'Inner Ratio',
+                  value: node.starInnerRatio * 100,
+                  min: 15,
+                  max: 90,
+                  formatter: (v) => '${v.round()}%',
+                  onChangeStart: editor.pushUndoSnapshot,
+                  onChanged: (v) => editor.updateNode(
+                    node.copyWith(starInnerRatio: v / 100.0),
+                  ),
+                ),
             ],
           ),
 
@@ -526,18 +591,25 @@ class _InspectorSheetState extends State<InspectorSheet> {
                 children: [
                   Expanded(
                     child: _exportBtn(
-                      'PNG 2×',
+                      '1×',
+                      () => _exportPng(context, editor, node, 1.0),
+                    ),
+                  ),
+                  const SizedBox(width: 4),
+                  Expanded(
+                    child: _exportBtn(
+                      '2×',
                       () => _exportPng(context, editor, node, 2.0),
                     ),
                   ),
-                  const SizedBox(width: 6),
+                  const SizedBox(width: 4),
                   Expanded(
                     child: _exportBtn(
-                      'PNG 3×',
+                      '3×',
                       () => _exportPng(context, editor, node, 3.0),
                     ),
                   ),
-                  const SizedBox(width: 6),
+                  const SizedBox(width: 4),
                   Expanded(
                     child: _exportBtn(
                       'SVG',
@@ -599,7 +671,7 @@ class _InspectorSheetState extends State<InspectorSheet> {
         ),
         const SizedBox(height: 6),
         FroogSlider(
-          label: 'Font Size',
+          label: 'Size',
           value: node.fontSize,
           min: 8,
           max: 96,
@@ -618,23 +690,90 @@ class _InspectorSheetState extends State<InspectorSheet> {
             node.copyWith(fontWeight: (v / 100).round() * 100),
           ),
         ),
-        FroogSegmented<NodeTextAlign>(
-          values: NodeTextAlign.values,
-          selected: node.textAlign,
-          onChanged: (a) => editor.updateNode(
-            node.copyWith(textAlign: a),
+        FroogSlider(
+          label: 'Line Height',
+          value: node.lineHeight,
+          min: 0.8,
+          max: 2.5,
+          formatter: (v) => v.toStringAsFixed(2),
+          onChangeStart: editor.pushUndoSnapshot,
+          onChanged: (v) => editor.updateNode(node.copyWith(lineHeight: v)),
+        ),
+        FroogSlider(
+          label: 'Letter Spacing',
+          value: node.letterSpacing,
+          min: -2.0,
+          max: 12.0,
+          formatter: (v) => v.toStringAsFixed(1),
+          onChangeStart: editor.pushUndoSnapshot,
+          onChanged: (v) => editor.updateNode(node.copyWith(letterSpacing: v)),
+        ),
+        const SizedBox(height: 4),
+        FroogSegmented<TextCaseMode>(
+          values: TextCaseMode.values,
+          selected: node.textCase,
+          onChanged: (c) => editor.updateNode(
+            node.copyWith(textCase: c),
             recordUndo: true,
             persist: true,
           ),
-          itemBuilder: (a, isSel) => Icon(
-            switch (a) {
-              NodeTextAlign.left => Icons.format_align_left,
-              NodeTextAlign.center => Icons.format_align_center,
-              NodeTextAlign.right => Icons.format_align_right,
+          itemBuilder: (c, isSel) => Text(
+            switch (c) {
+              TextCaseMode.none => '—',
+              TextCaseMode.uppercase => 'AA',
+              TextCaseMode.lowercase => 'aa',
+              TextCaseMode.capitalize => 'Aa',
             },
-            size: 14,
-            color: isSel ? FroogTheme.textPrimary : FroogTheme.textSecondary,
+            style: FroogTheme.uiText(
+              size: 10,
+              color: isSel ? FroogTheme.textPrimary : FroogTheme.textSecondary,
+            ),
           ),
+        ),
+        const SizedBox(height: 6),
+        Row(
+          children: [
+            Expanded(
+              child: FroogSegmented<NodeTextAlign>(
+                values: NodeTextAlign.values,
+                selected: node.textAlign,
+                onChanged: (a) => editor.updateNode(
+                  node.copyWith(textAlign: a),
+                  recordUndo: true,
+                  persist: true,
+                ),
+                itemBuilder: (a, isSel) => Icon(
+                  switch (a) {
+                    NodeTextAlign.left => Icons.format_align_left,
+                    NodeTextAlign.center => Icons.format_align_center,
+                    NodeTextAlign.right => Icons.format_align_right,
+                  },
+                  size: 14,
+                  color: isSel ? FroogTheme.textPrimary : FroogTheme.textSecondary,
+                ),
+              ),
+            ),
+            const SizedBox(width: 6),
+            _toolTile(
+              Icons.format_underline,
+              () => editor.updateNode(
+                node.copyWith(underline: !node.underline),
+                recordUndo: true,
+                persist: true,
+              ),
+              active: node.underline,
+            ),
+            const SizedBox(width: 4),
+            _toolTile(
+              Icons.format_strikethrough,
+              () => editor.updateNode(
+                node.copyWith(strikethrough: !node.strikethrough),
+                recordUndo: true,
+                persist: true,
+              ),
+              active: node.strikethrough,
+            ),
+          ],
         ),
       ],
     );
@@ -645,10 +784,11 @@ class _InspectorSheetState extends State<InspectorSheet> {
     EditorController editor,
     DesignNode node,
   ) {
+    final tokens = editor.project?.colorTokens ?? const [];
     return ListView(
       children: [
         FroogSection(
-          title: 'Opacity',
+          title: 'Opacity & Blend',
           children: [
             FroogSlider(
               label: 'Layer Opacity',
@@ -660,25 +800,56 @@ class _InspectorSheetState extends State<InspectorSheet> {
               onChanged: (v) =>
                   editor.updateNode(node.copyWith(opacity: v / 100.0)),
             ),
+            const SizedBox(height: 4),
+            FroogDropdown<NodeBlendMode>(
+              value: node.blendMode,
+              items: NodeBlendMode.values
+                  .map(
+                    (m) => DropdownMenuItem(
+                      value: m,
+                      child: Text(m.name[0].toUpperCase() + m.name.substring(1)),
+                    ),
+                  )
+                  .toList(),
+              onChanged: (m) {
+                if (m != null) {
+                  editor.updateNode(
+                    node.copyWith(blendMode: m),
+                    recordUndo: true,
+                    persist: true,
+                  );
+                }
+              },
+            ),
           ],
         ),
         FroogSection(
-          title: node.type == NodeType.icon ? 'Icon Tint' : 'Fill & Gradient',
-          trailing: InkWell(
-            onTap: () => editor.updateNode(
-              node.copyWith(
-                fill: node.fill.copyWith(enabled: !node.fill.enabled),
+          title: node.type == NodeType.icon ? 'Icon Tint' : 'Fill & Tokens',
+          trailing: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              InkWell(
+                onTap: () => editor.addColorToken(node.fill.color),
+                child: const Icon(Icons.bookmark_add_outlined, size: 15, color: FroogTheme.accent),
               ),
-              recordUndo: true,
-              persist: true,
-            ),
-            child: Icon(
-              node.fill.enabled
-                  ? Icons.visibility_outlined
-                  : Icons.visibility_off_outlined,
-              size: 15,
-              color: FroogTheme.textMuted,
-            ),
+              const SizedBox(width: 8),
+              InkWell(
+                onTap: () => editor.updateNode(
+                  node.copyWith(
+                    fill: node.fill.copyWith(enabled: !node.fill.enabled),
+                  ),
+                  recordUndo: true,
+                  persist: true,
+                ),
+                child: Icon(
+                  node.fill.enabled
+                      ? Icons.visibility_outlined
+                      : Icons.visibility_off_outlined,
+                  size: 15,
+                  color: FroogTheme.textMuted,
+                ),
+              ),
+            ],
           ),
           children: [
             FroogColorRow(
@@ -700,6 +871,38 @@ class _InspectorSheetState extends State<InspectorSheet> {
                 }
               },
             ),
+            if (tokens.isNotEmpty) ...[
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: tokens.map((c) {
+                  return GestureDetector(
+                    onTap: () => editor.updateNode(
+                      node.copyWith(
+                        fill: node.fill.copyWith(
+                          type: FillType.solid,
+                          color: c,
+                          enabled: true,
+                        ),
+                      ),
+                      recordUndo: true,
+                      persist: true,
+                    ),
+                    onLongPress: () => editor.removeColorToken(c),
+                    child: Container(
+                      width: 20,
+                      height: 20,
+                      decoration: BoxDecoration(
+                        color: Color(c),
+                        borderRadius: BorderRadius.circular(3),
+                        border: Border.all(color: Colors.white24, width: 0.75),
+                      ),
+                    ),
+                  );
+                }).toList(),
+              ),
+            ],
           ],
         ),
         FroogSection(
@@ -744,7 +947,7 @@ class _InspectorSheetState extends State<InspectorSheet> {
             ),
             const SizedBox(height: 6),
             FroogSlider(
-              label: 'Stroke Width',
+              label: 'Width',
               value: node.stroke.width,
               min: 0.5,
               max: 24,
@@ -775,9 +978,53 @@ class _InspectorSheetState extends State<InspectorSheet> {
                 ),
               ),
             ),
+            if (node.type == NodeType.rectangle || node.type == NodeType.frame) ...[
+              const SizedBox(height: 6),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  _sideChip('T', node.stroke.sideTop, () => editor.updateNode(node.copyWith(stroke: node.stroke.copyWith(sideTop: !node.stroke.sideTop, enabled: true)), recordUndo: true, persist: true)),
+                  _sideChip('R', node.stroke.sideRight, () => editor.updateNode(node.copyWith(stroke: node.stroke.copyWith(sideRight: !node.stroke.sideRight, enabled: true)), recordUndo: true, persist: true)),
+                  _sideChip('B', node.stroke.sideBottom, () => editor.updateNode(node.copyWith(stroke: node.stroke.copyWith(sideBottom: !node.stroke.sideBottom, enabled: true)), recordUndo: true, persist: true)),
+                  _sideChip('L', node.stroke.sideLeft, () => editor.updateNode(node.copyWith(stroke: node.stroke.copyWith(sideLeft: !node.stroke.sideLeft, enabled: true)), recordUndo: true, persist: true)),
+                ],
+              ),
+            ],
           ],
         ),
       ],
+    );
+  }
+
+  Widget _sideChip(String label, bool active, VoidCallback onTap) {
+    return Expanded(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 2),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(4),
+          onTap: onTap,
+          child: Container(
+            height: 24,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              color: active ? FroogTheme.accentSoft : FroogTheme.surfaceElevated,
+              borderRadius: BorderRadius.circular(4),
+              border: Border.all(
+                color: active ? FroogTheme.accent : FroogTheme.border,
+                width: 0.7,
+              ),
+            ),
+            child: Text(
+              label,
+              style: FroogTheme.uiText(
+                size: 10,
+                weight: FontWeight.w600,
+                color: active ? FroogTheme.accent : FroogTheme.textMuted,
+              ),
+            ),
+          ),
+        ),
+      ),
     );
   }
 
@@ -786,6 +1033,10 @@ class _InspectorSheetState extends State<InspectorSheet> {
     EditorController editor,
     DesignNode node,
   ) {
+    final shadowMode = node.shadow.isInner
+        ? 2
+        : (node.shadow.isGlow ? 1 : 0);
+
     return ListView(
       children: [
         FroogSection(
@@ -805,25 +1056,28 @@ class _InspectorSheetState extends State<InspectorSheet> {
             ),
           ),
           children: [
-            FroogSegmented<bool>(
-              values: const [false, true],
-              selected: node.shadow.isGlow,
-              onChanged: (isGlow) => editor.updateNode(
+            FroogSegmented<int>(
+              values: const [0, 1, 2],
+              selected: shadowMode,
+              onChanged: (mode) => editor.updateNode(
                 node.copyWith(
                   shadow: node.shadow.copyWith(
-                    isGlow: isGlow,
                     enabled: true,
-                    offsetX: isGlow ? 0 : node.shadow.offsetX,
-                    offsetY: isGlow
-                        ? 0
-                        : (node.shadow.offsetY == 0 ? 6 : node.shadow.offsetY),
+                    isGlow: mode == 1,
+                    isInner: mode == 2,
+                    offsetX: mode == 1 ? 0 : node.shadow.offsetX,
+                    offsetY: mode == 1 ? 0 : (node.shadow.offsetY == 0 ? 6 : node.shadow.offsetY),
                   ),
                 ),
                 recordUndo: true,
                 persist: true,
               ),
-              itemBuilder: (isGlow, isSel) => Text(
-                isGlow ? 'Glow' : 'Drop Shadow',
+              itemBuilder: (mode, isSel) => Text(
+                switch (mode) {
+                  0 => 'Drop',
+                  1 => 'Glow',
+                  _ => 'Inner',
+                },
                 style: FroogTheme.uiText(
                   size: 10.5,
                   color: isSel ? FroogTheme.textPrimary : FroogTheme.textSecondary,
@@ -868,7 +1122,7 @@ class _InspectorSheetState extends State<InspectorSheet> {
                 ),
               ),
             ),
-            if (!node.shadow.isGlow) ...[
+            if (shadowMode != 1) ...[
               FroogSlider(
                 label: 'Offset X',
                 value: node.shadow.offsetX,
@@ -895,10 +1149,10 @@ class _InspectorSheetState extends State<InspectorSheet> {
           ],
         ),
         FroogSection(
-          title: 'Layer Blur',
+          title: 'Blur Effects',
           children: [
             FroogSlider(
-              label: 'Gaussian Blur',
+              label: 'Layer Blur',
               value: node.layerBlur,
               min: 0,
               max: 24,
@@ -906,6 +1160,17 @@ class _InspectorSheetState extends State<InspectorSheet> {
               onChangeStart: editor.pushUndoSnapshot,
               onChanged: (v) => editor.updateNode(node.copyWith(layerBlur: v)),
             ),
+            if (node.type == NodeType.rectangle)
+              FroogSlider(
+                label: 'Background Blur (Glass)',
+                value: node.backgroundBlur,
+                min: 0,
+                max: 24,
+                formatter: (v) => '${v.toStringAsFixed(1)}px',
+                onChangeStart: editor.pushUndoSnapshot,
+                onChanged: (v) =>
+                    editor.updateNode(node.copyWith(backgroundBlur: v)),
+              ),
           ],
         ),
       ],
@@ -917,7 +1182,7 @@ class _InspectorSheetState extends State<InspectorSheet> {
       borderRadius: BorderRadius.circular(4),
       onTap: onTap,
       child: Container(
-        width: 38,
+        width: 34,
         height: 28,
         decoration: BoxDecoration(
           color: active ? FroogTheme.accentSoft : FroogTheme.surfaceElevated,
@@ -947,7 +1212,7 @@ class _InspectorSheetState extends State<InspectorSheet> {
         ),
       ),
       onPressed: onTap,
-      child: Text(label, style: FroogTheme.uiText(size: 11)),
+      child: Text(label, style: FroogTheme.uiText(size: 10.5)),
     );
   }
 

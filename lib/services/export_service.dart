@@ -105,8 +105,6 @@ class ExportService {
       switch (node.type) {
         case NodeType.rectangle:
         case NodeType.frame:
-        case NodeType.polygon:
-        case NodeType.star:
           sb.writeln(
             '  <rect x="${lx.toStringAsFixed(1)}" y="${ly.toStringAsFixed(1)}" width="${node.width.toStringAsFixed(1)}" height="${node.height.toStringAsFixed(1)}" rx="${node.cornerRadius.topLeft.toStringAsFixed(1)}" fill="${node.fill.enabled ? fillHex : 'none'}" fill-opacity="$fillOp"$strokeAttr />',
           );
@@ -118,19 +116,50 @@ class ExportService {
             '  <ellipse cx="${cx.toStringAsFixed(1)}" cy="${cy.toStringAsFixed(1)}" rx="${(node.width / 2).toStringAsFixed(1)}" ry="${(node.height / 2).toStringAsFixed(1)}" fill="${node.fill.enabled ? fillHex : 'none'}" fill-opacity="$fillOp"$strokeAttr />',
           );
           break;
+        case NodeType.polygon:
+          final pts = _polygonSvgPoints(lx, ly, node.width, node.height, node.sides);
+          sb.writeln(
+            '  <polygon points="$pts" fill="${node.fill.enabled ? fillHex : 'none'}" fill-opacity="$fillOp"$strokeAttr />',
+          );
+          break;
+        case NodeType.star:
+          final pts = _starSvgPoints(
+            lx,
+            ly,
+            node.width,
+            node.height,
+            node.sides,
+            node.starInnerRatio,
+          );
+          sb.writeln(
+            '  <polygon points="$pts" fill="${node.fill.enabled ? fillHex : 'none'}" fill-opacity="$fillOp"$strokeAttr />',
+          );
+          break;
         case NodeType.line:
-        case NodeType.arrow:
           sb.writeln(
             '  <line x1="${lx.toStringAsFixed(1)}" y1="${(ly + node.height / 2).toStringAsFixed(1)}" x2="${(lx + node.width).toStringAsFixed(1)}" y2="${(ly + node.height / 2).toStringAsFixed(1)}" stroke="${_hexRgb(node.stroke.enabled ? node.stroke.color : node.fill.color)}" stroke-width="${math.max(1.0, node.stroke.width).toStringAsFixed(1)}" />',
           );
           break;
+        case NodeType.arrow:
+          final ac = _hexRgb(node.stroke.enabled ? node.stroke.color : node.fill.color);
+          final sw = math.max(1.5, node.stroke.width);
+          final hs = math.max(8.0, sw * 3.5);
+          final ym = ly + node.height / 2;
+          final x2 = lx + node.width;
+          sb.writeln(
+            '  <line x1="${lx.toStringAsFixed(1)}" y1="${ym.toStringAsFixed(1)}" x2="${(x2 - hs * 0.4).toStringAsFixed(1)}" y2="${ym.toStringAsFixed(1)}" stroke="$ac" stroke-width="${sw.toStringAsFixed(1)}" />',
+          );
+          sb.writeln(
+            '  <polygon points="${x2.toStringAsFixed(1)},${ym.toStringAsFixed(1)} ${(x2 - hs).toStringAsFixed(1)},${(ym - hs * 0.65).toStringAsFixed(1)} ${(x2 - hs).toStringAsFixed(1)},${(ym + hs * 0.65).toStringAsFixed(1)}" fill="$ac" />',
+          );
+          break;
         case NodeType.text:
-          final escaped = node.text
+          final escaped = node.formattedText
               .replaceAll('&', '&amp;')
               .replaceAll('<', '&lt;')
               .replaceAll('>', '&gt;');
           sb.writeln(
-            '  <text x="${lx.toStringAsFixed(1)}" y="${(ly + node.fontSize).toStringAsFixed(1)}" fill="$fillHex" fill-opacity="$fillOp" font-family="${node.fontFamily}, sans-serif" font-size="${node.fontSize.toStringAsFixed(1)}" font-weight="${node.fontWeight}">$escaped</text>',
+            '  <text x="${lx.toStringAsFixed(1)}" y="${(ly + node.fontSize).toStringAsFixed(1)}" fill="$fillHex" fill-opacity="$fillOp" font-family="${node.fontFamily}, sans-serif" font-size="${node.fontSize.toStringAsFixed(1)}" font-weight="${node.fontWeight}" letter-spacing="${node.letterSpacing.toStringAsFixed(1)}">$escaped</text>',
           );
           break;
         case NodeType.icon:
@@ -157,12 +186,47 @@ class ExportService {
     return file;
   }
 
+  static String _polygonSvgPoints(double x, double y, double w, double h, int sides) {
+    final n = sides.clamp(3, 12);
+    final cx = x + w / 2;
+    final cy = y + h / 2;
+    final rx = w / 2;
+    final ry = h / 2;
+    final list = <String>[];
+    for (int i = 0; i < n; i++) {
+      final a = -math.pi / 2 + (2 * math.pi * i) / n;
+      list.add('${(cx + math.cos(a) * rx).toStringAsFixed(1)},${(cy + math.sin(a) * ry).toStringAsFixed(1)}');
+    }
+    return list.join(' ');
+  }
+
+  static String _starSvgPoints(double x, double y, double w, double h, int points, double innerRatio) {
+    final n = points.clamp(3, 12);
+    final cx = x + w / 2;
+    final cy = y + h / 2;
+    final rx = w / 2;
+    final ry = h / 2;
+    final ir = innerRatio.clamp(0.15, 0.9);
+    final list = <String>[];
+    for (int i = 0; i < n * 2; i++) {
+      final a = -math.pi / 2 + (math.pi * i) / n;
+      final sc = i.isEven ? 1.0 : ir;
+      list.add('${(cx + math.cos(a) * rx * sc).toStringAsFixed(1)},${(cy + math.sin(a) * ry * sc).toStringAsFixed(1)}');
+    }
+    return list.join(' ');
+  }
+
   static Future<File> exportProjectJson(FroogProject project) async {
     final dir = await getTemporaryDirectory();
     final safeName = project.name.replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '_');
     final file = File('${dir.path}/$safeName.froog.json');
     await file.writeAsString(jsonEncode(project.toJson()));
     return file;
+  }
+
+  static FroogProject parseProjectJson(String rawJson) {
+    final map = jsonDecode(rawJson) as Map<String, dynamic>;
+    return FroogProject.fromJson(map);
   }
 
   static Future<void> shareFile(File file, String subject) async {

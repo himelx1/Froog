@@ -30,6 +30,30 @@ enum NodeTextAlign {
   right,
 }
 
+enum TextCaseMode {
+  none,
+  uppercase,
+  lowercase,
+  capitalize,
+}
+
+enum NodeBlendMode {
+  normal,
+  multiply,
+  screen,
+  overlay,
+  darken,
+  lighten,
+  softLight,
+}
+
+enum FrameGridType {
+  none,
+  columns,
+  rows,
+  square,
+}
+
 enum ImageFitMode {
   cover,
   contain,
@@ -94,25 +118,44 @@ class StrokeStyle {
   final double width;
   final StrokeStyleType styleType;
   final bool enabled;
+  // Per-side border toggles (used for rectangles/frames/images)
+  final bool sideTop;
+  final bool sideRight;
+  final bool sideBottom;
+  final bool sideLeft;
 
   const StrokeStyle({
     this.color = 0xFF444444,
     this.width = 1.0,
     this.styleType = StrokeStyleType.solid,
     this.enabled = false,
+    this.sideTop = true,
+    this.sideRight = true,
+    this.sideBottom = true,
+    this.sideLeft = true,
   });
+
+  bool get isAllSides => sideTop && sideRight && sideBottom && sideLeft;
 
   StrokeStyle copyWith({
     int? color,
     double? width,
     StrokeStyleType? styleType,
     bool? enabled,
+    bool? sideTop,
+    bool? sideRight,
+    bool? sideBottom,
+    bool? sideLeft,
   }) {
     return StrokeStyle(
       color: color ?? this.color,
       width: width ?? this.width,
       styleType: styleType ?? this.styleType,
       enabled: enabled ?? this.enabled,
+      sideTop: sideTop ?? this.sideTop,
+      sideRight: sideRight ?? this.sideRight,
+      sideBottom: sideBottom ?? this.sideBottom,
+      sideLeft: sideLeft ?? this.sideLeft,
     );
   }
 
@@ -121,6 +164,10 @@ class StrokeStyle {
         'width': width,
         'styleType': styleType.name,
         'enabled': enabled,
+        'sideTop': sideTop,
+        'sideRight': sideRight,
+        'sideBottom': sideBottom,
+        'sideLeft': sideLeft,
       };
 
   factory StrokeStyle.fromJson(Map<String, dynamic> json) => StrokeStyle(
@@ -131,6 +178,10 @@ class StrokeStyle {
           orElse: () => StrokeStyleType.solid,
         ),
         enabled: json['enabled'] as bool? ?? false,
+        sideTop: json['sideTop'] as bool? ?? true,
+        sideRight: json['sideRight'] as bool? ?? true,
+        sideBottom: json['sideBottom'] as bool? ?? true,
+        sideLeft: json['sideLeft'] as bool? ?? true,
       );
 }
 
@@ -141,6 +192,7 @@ class ShadowEffect {
   final double offsetY;
   final double blur;
   final bool isGlow;
+  final bool isInner;
 
   const ShadowEffect({
     this.enabled = false,
@@ -149,6 +201,7 @@ class ShadowEffect {
     this.offsetY = 6.0,
     this.blur = 14.0,
     this.isGlow = false,
+    this.isInner = false,
   });
 
   ShadowEffect copyWith({
@@ -158,6 +211,7 @@ class ShadowEffect {
     double? offsetY,
     double? blur,
     bool? isGlow,
+    bool? isInner,
   }) {
     return ShadowEffect(
       enabled: enabled ?? this.enabled,
@@ -166,6 +220,7 @@ class ShadowEffect {
       offsetY: offsetY ?? this.offsetY,
       blur: blur ?? this.blur,
       isGlow: isGlow ?? this.isGlow,
+      isInner: isInner ?? this.isInner,
     );
   }
 
@@ -176,6 +231,7 @@ class ShadowEffect {
         'offsetY': offsetY,
         'blur': blur,
         'isGlow': isGlow,
+        'isInner': isInner,
       };
 
   factory ShadowEffect.fromJson(Map<String, dynamic> json) => ShadowEffect(
@@ -185,6 +241,7 @@ class ShadowEffect {
         offsetY: (json['offsetY'] as num?)?.toDouble() ?? 6.0,
         blur: (json['blur'] as num?)?.toDouble() ?? 14.0,
         isGlow: json['isGlow'] as bool? ?? false,
+        isInner: json['isInner'] as bool? ?? false,
       );
 }
 
@@ -270,24 +327,32 @@ class DesignNode {
   final double y;
   final double width;
   final double height;
-  final double rotation; // degrees
+  final double rotation;
   final bool aspectLocked;
   final bool flipH;
   final bool flipV;
-  final int sides; // for polygon/star
+  final int sides; // polygon/star
+  final double starInnerRatio; // 0.15..0.90
 
-  final double opacity; // 0..1
+  final double opacity;
+  final NodeBlendMode blendMode;
   final bool visible;
   final bool locked;
   final bool clipContent;
+
+  // Frame layout grid
+  final FrameGridType frameGridType;
+  final int frameGridCount;
+  final double frameGridOpacity;
 
   final CornerRadius cornerRadius;
   final FillStyle fill;
   final StrokeStyle stroke;
   final ShadowEffect shadow;
   final double layerBlur;
+  final double backgroundBlur; // glassmorphism
 
-  // Text
+  // Typography
   final String text;
   final String fontFamily;
   final double fontSize;
@@ -295,6 +360,9 @@ class DesignNode {
   final double lineHeight;
   final double letterSpacing;
   final NodeTextAlign textAlign;
+  final TextCaseMode textCase;
+  final bool underline;
+  final bool strikethrough;
 
   // Image
   final String? imagePath;
@@ -319,15 +387,21 @@ class DesignNode {
     this.flipH = false,
     this.flipV = false,
     this.sides = 6,
+    this.starInnerRatio = 0.45,
     this.opacity = 1.0,
+    this.blendMode = NodeBlendMode.normal,
     this.visible = true,
     this.locked = false,
     this.clipContent = true,
+    this.frameGridType = FrameGridType.none,
+    this.frameGridCount = 12,
+    this.frameGridOpacity = 0.10,
     this.cornerRadius = const CornerRadius(),
     this.fill = const FillStyle(),
     this.stroke = const StrokeStyle(),
     this.shadow = const ShadowEffect(),
     this.layerBlur = 0.0,
+    this.backgroundBlur = 0.0,
     this.text = 'Text',
     this.fontFamily = 'Poppins',
     this.fontSize = 16.0,
@@ -335,6 +409,9 @@ class DesignNode {
     this.lineHeight = 1.3,
     this.letterSpacing = 0.0,
     this.textAlign = NodeTextAlign.left,
+    this.textCase = TextCaseMode.none,
+    this.underline = false,
+    this.strikethrough = false,
     this.imagePath,
     this.imageFit = ImageFitMode.cover,
     this.iconName,
@@ -342,6 +419,23 @@ class DesignNode {
   });
 
   Rect get rect => Rect.fromLTWH(x, y, width, height);
+
+  String get formattedText {
+    switch (textCase) {
+      case TextCaseMode.none:
+        return text;
+      case TextCaseMode.uppercase:
+        return text.toUpperCase();
+      case TextCaseMode.lowercase:
+        return text.toLowerCase();
+      case TextCaseMode.capitalize:
+        return text
+            .split(' ')
+            .map((w) =>
+                w.isEmpty ? '' : '${w[0].toUpperCase()}${w.substring(1)}')
+            .join(' ');
+    }
+  }
 
   DesignNode copyWith({
     String? id,
@@ -358,15 +452,21 @@ class DesignNode {
     bool? flipH,
     bool? flipV,
     int? sides,
+    double? starInnerRatio,
     double? opacity,
+    NodeBlendMode? blendMode,
     bool? visible,
     bool? locked,
     bool? clipContent,
+    FrameGridType? frameGridType,
+    int? frameGridCount,
+    double? frameGridOpacity,
     CornerRadius? cornerRadius,
     FillStyle? fill,
     StrokeStyle? stroke,
     ShadowEffect? shadow,
     double? layerBlur,
+    double? backgroundBlur,
     String? text,
     String? fontFamily,
     double? fontSize,
@@ -374,6 +474,9 @@ class DesignNode {
     double? lineHeight,
     double? letterSpacing,
     NodeTextAlign? textAlign,
+    TextCaseMode? textCase,
+    bool? underline,
+    bool? strikethrough,
     Object? imagePath = _sentinel,
     ImageFitMode? imageFit,
     Object? iconName = _sentinel,
@@ -396,15 +499,21 @@ class DesignNode {
       flipH: flipH ?? this.flipH,
       flipV: flipV ?? this.flipV,
       sides: sides ?? this.sides,
+      starInnerRatio: starInnerRatio ?? this.starInnerRatio,
       opacity: opacity ?? this.opacity,
+      blendMode: blendMode ?? this.blendMode,
       visible: visible ?? this.visible,
       locked: locked ?? this.locked,
       clipContent: clipContent ?? this.clipContent,
+      frameGridType: frameGridType ?? this.frameGridType,
+      frameGridCount: frameGridCount ?? this.frameGridCount,
+      frameGridOpacity: frameGridOpacity ?? this.frameGridOpacity,
       cornerRadius: cornerRadius ?? this.cornerRadius,
       fill: fill ?? this.fill,
       stroke: stroke ?? this.stroke,
       shadow: shadow ?? this.shadow,
       layerBlur: layerBlur ?? this.layerBlur,
+      backgroundBlur: backgroundBlur ?? this.backgroundBlur,
       text: text ?? this.text,
       fontFamily: fontFamily ?? this.fontFamily,
       fontSize: fontSize ?? this.fontSize,
@@ -412,6 +521,9 @@ class DesignNode {
       lineHeight: lineHeight ?? this.lineHeight,
       letterSpacing: letterSpacing ?? this.letterSpacing,
       textAlign: textAlign ?? this.textAlign,
+      textCase: textCase ?? this.textCase,
+      underline: underline ?? this.underline,
+      strikethrough: strikethrough ?? this.strikethrough,
       imagePath:
           identical(imagePath, _sentinel) ? this.imagePath : imagePath as String?,
       imageFit: imageFit ?? this.imageFit,
@@ -438,15 +550,21 @@ class DesignNode {
         'flipH': flipH,
         'flipV': flipV,
         'sides': sides,
+        'starInnerRatio': starInnerRatio,
         'opacity': opacity,
+        'blendMode': blendMode.name,
         'visible': visible,
         'locked': locked,
         'clipContent': clipContent,
+        'frameGridType': frameGridType.name,
+        'frameGridCount': frameGridCount,
+        'frameGridOpacity': frameGridOpacity,
         'cornerRadius': cornerRadius.toJson(),
         'fill': fill.toJson(),
         'stroke': stroke.toJson(),
         'shadow': shadow.toJson(),
         'layerBlur': layerBlur,
+        'backgroundBlur': backgroundBlur,
         'text': text,
         'fontFamily': fontFamily,
         'fontSize': fontSize,
@@ -454,6 +572,9 @@ class DesignNode {
         'lineHeight': lineHeight,
         'letterSpacing': letterSpacing,
         'textAlign': textAlign.name,
+        'textCase': textCase.name,
+        'underline': underline,
+        'strikethrough': strikethrough,
         'imagePath': imagePath,
         'imageFit': imageFit.name,
         'iconName': iconName,
@@ -478,10 +599,21 @@ class DesignNode {
         flipH: json['flipH'] as bool? ?? false,
         flipV: json['flipV'] as bool? ?? false,
         sides: (json['sides'] as num?)?.toInt() ?? 6,
+        starInnerRatio: (json['starInnerRatio'] as num?)?.toDouble() ?? 0.45,
         opacity: (json['opacity'] as num?)?.toDouble() ?? 1.0,
+        blendMode: NodeBlendMode.values.firstWhere(
+          (e) => e.name == json['blendMode'],
+          orElse: () => NodeBlendMode.normal,
+        ),
         visible: json['visible'] as bool? ?? true,
         locked: json['locked'] as bool? ?? false,
         clipContent: json['clipContent'] as bool? ?? true,
+        frameGridType: FrameGridType.values.firstWhere(
+          (e) => e.name == json['frameGridType'],
+          orElse: () => FrameGridType.none,
+        ),
+        frameGridCount: (json['frameGridCount'] as num?)?.toInt() ?? 12,
+        frameGridOpacity: (json['frameGridOpacity'] as num?)?.toDouble() ?? 0.10,
         cornerRadius: json['cornerRadius'] != null
             ? CornerRadius.fromJson(
                 json['cornerRadius'] as Map<String, dynamic>)
@@ -496,6 +628,7 @@ class DesignNode {
             ? ShadowEffect.fromJson(json['shadow'] as Map<String, dynamic>)
             : const ShadowEffect(),
         layerBlur: (json['layerBlur'] as num?)?.toDouble() ?? 0.0,
+        backgroundBlur: (json['backgroundBlur'] as num?)?.toDouble() ?? 0.0,
         text: json['text'] as String? ?? 'Text',
         fontFamily: json['fontFamily'] as String? ?? 'Poppins',
         fontSize: (json['fontSize'] as num?)?.toDouble() ?? 16.0,
@@ -506,6 +639,12 @@ class DesignNode {
           (e) => e.name == json['textAlign'],
           orElse: () => NodeTextAlign.left,
         ),
+        textCase: TextCaseMode.values.firstWhere(
+          (e) => e.name == json['textCase'],
+          orElse: () => TextCaseMode.none,
+        ),
+        underline: json['underline'] as bool? ?? false,
+        strikethrough: json['strikethrough'] as bool? ?? false,
         imagePath: json['imagePath'] as String?,
         imageFit: ImageFitMode.values.firstWhere(
           (e) => e.name == json['imageFit'],

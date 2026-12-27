@@ -8,6 +8,7 @@ import 'package:uuid/uuid.dart';
 import '../models/design_node.dart';
 import '../models/device_preset.dart';
 import '../models/project_model.dart';
+import '../services/export_service.dart';
 import '../services/project_storage_service.dart';
 
 enum ActiveTool {
@@ -45,6 +46,9 @@ class EditorController extends ChangeNotifier {
   FroogProject? _project;
   int _activePageIndex = 0;
   String? _selectedNodeId;
+  final Set<String> _multiSelectedIds = {};
+  bool _multiSelectMode = false;
+
   ActiveTool _activeTool = ActiveTool.select;
   OpenPanel _openPanel = OpenPanel.none;
   bool _saving = false;
@@ -55,15 +59,16 @@ class EditorController extends ChangeNotifier {
   Offset _pan = Offset.zero;
   double _zoom = 1.0;
 
-  // Snap guides rendered during active drag
+  // Snap & measurement guides rendered during active drag
   double? snapGuideX;
   double? snapGuideY;
+  bool showDistances = false;
 
-  // Undo/Redo snapshots of active page nodes
+  // Undo/Redo snapshots
   final List<List<DesignNode>> _undoStack = [];
   final List<List<DesignNode>> _redoStack = [];
 
-  // Runtime caches for fast CustomPainter rendering
+  // Runtime caches
   final Map<String, ui.Image> imageCache = {};
   final Map<String, PictureInfo> svgCache = {};
 
@@ -76,7 +81,14 @@ class EditorController extends ChangeNotifier {
   bool get canUndo => _undoStack.isNotEmpty;
   bool get canRedo => _redoStack.isNotEmpty;
   bool get isSaving => _saving;
+  bool get multiSelectMode => _multiSelectMode;
   DateTime? get lastSavedAt => _lastSavedAt;
+
+  Set<String> get selectedNodeIds {
+    final s = Set<String>.from(_multiSelectedIds);
+    if (_selectedNodeId != null) s.add(_selectedNodeId!);
+    return s;
+  }
 
   DesignPage? get activePage {
     final p = _project;
@@ -95,6 +107,9 @@ class EditorController extends ChangeNotifier {
       return null;
     }
   }
+
+  List<DesignNode> get selectedNodesList =>
+      nodes.where((n) => selectedNodeIds.contains(n.id)).toList();
 
   DesignNode? get selectedOrFirstFrame {
     final sel = selectedNode;
@@ -128,14 +143,51 @@ class EditorController extends ChangeNotifier {
     }
   }
 
-  void selectNode(String? id) {
-    if (_selectedNodeId != id) {
-      _selectedNodeId = id;
-      notifyListeners();
+  void toggleMultiSelectMode() {
+    _multiSelectMode = !_multiSelectMode;
+    if (!_multiSelectMode) {
+      _multiSelectedIds.clear();
     }
+    notifyListeners();
   }
 
-  // ---- Project & Pages (NEW PROJECTS START 100% BLANK) ----
+  void selectNode(String? id, {bool additive = false}) {
+    if (id == null) {
+      _selectedNodeId = null;
+      _multiSelectedIds.clear();
+      notifyListeners();
+      return;
+    }
+    if (additive || _multiSelectMode) {
+      if (_multiSelectedIds.contains(id)) {
+        _multiSelectedIds.remove(id);
+        if (_selectedNodeId == id) {
+          _selectedNodeId = _multiSelectedIds.isNotEmpty
+              ? _multiSelectedIds.first
+              : null;
+        }
+      } else {
+        if (_selectedNodeId != null) _multiSelectedIds.add(_selectedNodeId!);
+        _multiSelectedIds.add(id);
+        _selectedNodeId = id;
+      }
+    } else {
+      _multiSelectedIds.clear();
+      _selectedNodeId = id;
+      // Auto-select siblings in same group
+      final target = selectedNode;
+      if (target?.groupId != null) {
+        for (final n in nodes) {
+          if (n.groupId == target!.groupId) {
+            _multiSelectedIds.add(n.id);
+          }
+        }
+      }
+    }
+    notifyListeners();
+  }
+
+  // ---- Project & Pages (100% BLANK NEW PROJECT) ----
 
   Future<FroogProject> createNewProject(String name) async {
     final project = FroogProject(
@@ -155,10 +207,23 @@ class EditorController extends ChangeNotifier {
     return project;
   }
 
+  Future<FroogProject> importProjectJson(String rawJson) async {
+    final parsed = ExportService.parseProjectJson(rawJson);
+    final imported = parsed.copyWith(
+      id: _uuid.v4(),
+      updatedAt: DateTime.now(),
+    );
+    await ProjectStorageService.saveProject(imported);
+    openProject(imported);
+    return imported;
+  }
+
   void openProject(FroogProject project) {
     _project = project;
     _activePageIndex = 0;
     _selectedNodeId = null;
+    _multiSelectedIds.clear();
+    _multiSelectMode = false;
     _undoStack.clear();
     _redoStack.clear();
     _activeTool = ActiveTool.select;
@@ -196,6 +261,25 @@ class EditorController extends ChangeNotifier {
     notifyListeners();
   }
 
+  void addColorToken(int argb) {
+    final p = _project;
+    if (p == null) return;
+    if (p.colorTokens.contains(argb)) return;
+    _project = p.copyWith(colorTokens: [...p.colorTokens, argb]);
+    saveProject();
+    notifyListeners();
+  }
+
+  void removeColorToken(int argb) {
+    final p = _project;
+    if (p == null) return;
+    _project = p.copyWith(
+      colorTokens: p.colorTokens.where((c) => c != argb).toList(),
+    );
+    saveProject();
+    notifyListeners();
+  }
+
   void addPage() {
     final p = _project;
     if (p == null) return;
@@ -207,6 +291,7 @@ class EditorController extends ChangeNotifier {
     _project = p.copyWith(pages: [...p.pages, newPage]);
     _activePageIndex = p.pages.length;
     _selectedNodeId = null;
+    _multiSelectedIds.clear();
     _undoStack.clear();
     _redoStack.clear();
     saveProject();
@@ -218,6 +303,7 @@ class EditorController extends ChangeNotifier {
     if (p == null || index < 0 || index >= p.pages.length) return;
     _activePageIndex = index;
     _selectedNodeId = null;
+    _multiSelectedIds.clear();
     _undoStack.clear();
     _redoStack.clear();
     notifyListeners();
@@ -270,9 +356,11 @@ class EditorController extends ChangeNotifier {
     final pages = [...p.pages];
     pages[_activePageIndex] = page.copyWith(nodes: newNodes);
     _project = p.copyWith(pages: pages);
-    if (_selectedNodeId != null && !newNodes.any((n) => n.id == _selectedNodeId)) {
+    final ids = newNodes.map((n) => n.id).toSet();
+    if (_selectedNodeId != null && !ids.contains(_selectedNodeId)) {
       _selectedNodeId = null;
     }
+    _multiSelectedIds.removeWhere((id) => !ids.contains(id));
   }
 
   // ---- Camera ----
@@ -280,15 +368,6 @@ class EditorController extends ChangeNotifier {
   void setCamera(Offset pan, double zoom) {
     _pan = pan;
     _zoom = zoom.clamp(0.1, 8.0);
-    notifyListeners();
-  }
-
-  void zoomBy(double factor, Offset viewportCenter) {
-    final prevZoom = _zoom;
-    final nextZoom = (prevZoom * factor).clamp(0.1, 8.0);
-    final canvasPt = (viewportCenter - _pan) / prevZoom;
-    _zoom = nextZoom;
-    _pan = viewportCenter - canvasPt * nextZoom;
     notifyListeners();
   }
 
@@ -304,8 +383,9 @@ class EditorController extends ChangeNotifier {
     const padY = 140.0;
     final zx = (viewport.width - padX) / math.max(1, frame.width);
     final zy = (viewport.height - padY) / math.max(1, frame.height);
-    _zoom = math.min(zx, zy).clamp(0.2, 2.0);
-    final centerCanvas = Offset(frame.x + frame.width / 2, frame.y + frame.height / 2);
+    _zoom = math.min(zx, zy).clamp(0.15, 2.0);
+    final centerCanvas =
+        Offset(frame.x + frame.width / 2, frame.y + frame.height / 2);
     _pan = Offset(viewport.width / 2, viewport.height / 2) - centerCanvas * _zoom;
     notifyListeners();
   }
@@ -333,7 +413,7 @@ class EditorController extends ChangeNotifier {
       clipContent: true,
     );
     _replaceNodes([...nodes, frame]);
-    _selectedNodeId = frame.id;
+    selectNode(frame.id);
     _activeTool = ActiveTool.select;
     saveProject();
     notifyListeners();
@@ -344,9 +424,9 @@ class EditorController extends ChangeNotifier {
       DevicePreset(
         brand: 'Custom',
         name: name.trim().isEmpty ? 'Custom Frame' : name.trim(),
-        width: width.clamp(80, 2400),
-        height: height.clamp(80, 3200),
-        cornerRadius: radius.clamp(0, 120),
+        width: width.clamp(32, 3840),
+        height: height.clamp(32, 3840),
+        cornerRadius: radius.clamp(0, 256),
       ),
     );
   }
@@ -414,6 +494,7 @@ class EditorController extends ChangeNotifier {
           width: 90,
           height: 90,
           sides: 5,
+          starInnerRatio: 0.45,
           fill: const FillStyle(color: 0xFFFFCD29),
         );
         break;
@@ -468,7 +549,7 @@ class EditorController extends ChangeNotifier {
     }
 
     _replaceNodes([...nodes, node]);
-    _selectedNodeId = node.id;
+    selectNode(node.id);
     _activeTool = ActiveTool.select;
     saveProject();
     notifyListeners();
@@ -494,7 +575,7 @@ class EditorController extends ChangeNotifier {
     );
     await _loadImageToCache(filePath);
     _replaceNodes([...nodes, node]);
-    _selectedNodeId = node.id;
+    selectNode(node.id);
     saveProject();
     notifyListeners();
   }
@@ -519,7 +600,7 @@ class EditorController extends ChangeNotifier {
     );
     await _loadSvgToCache(node.id, svgRaw);
     _replaceNodes([...nodes, node]);
-    _selectedNodeId = node.id;
+    selectNode(node.id);
     saveProject();
     notifyListeners();
   }
@@ -654,7 +735,7 @@ class EditorController extends ChangeNotifier {
 
     if (added.isNotEmpty) {
       _replaceNodes([...nodes, ...added]);
-      _selectedNodeId = added.first.id;
+      selectNode(added.first.id);
       saveProject();
       notifyListeners();
     }
@@ -672,7 +753,91 @@ class EditorController extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Auto-attaches or detaches non-frame nodes when dragged across frame bounds.
+  void moveSelectedGroupBy(double dx, double dy) {
+    final ids = selectedNodeIds;
+    if (ids.isEmpty) return;
+    final next = nodes.map((n) {
+      if (ids.contains(n.id)) {
+        return n.copyWith(x: n.x + dx, y: n.y + dy);
+      }
+      return n;
+    }).toList();
+    _replaceNodes(next);
+    _scheduleAutoSave();
+    notifyListeners();
+  }
+
+  void groupSelected() {
+    final ids = selectedNodeIds;
+    if (ids.length < 2) return;
+    pushUndoSnapshot();
+    final gid = _uuid.v4();
+    final next = nodes.map((n) {
+      if (ids.contains(n.id) && n.type != NodeType.frame) {
+        return n.copyWith(groupId: gid);
+      }
+      return n;
+    }).toList();
+    _replaceNodes(next);
+    saveProject();
+    notifyListeners();
+  }
+
+  void ungroupSelected() {
+    final ids = selectedNodeIds;
+    if (ids.isEmpty) return;
+    pushUndoSnapshot();
+    final next = nodes.map((n) {
+      if (ids.contains(n.id)) {
+        return n.copyWith(groupId: null);
+      }
+      return n;
+    }).toList();
+    _replaceNodes(next);
+    saveProject();
+    notifyListeners();
+  }
+
+  void distributeHorizontal() {
+    final list = selectedNodesList..sort((a, b) => a.x.compareTo(b.x));
+    if (list.length < 3) return;
+    pushUndoSnapshot();
+    final first = list.first;
+    final last = list.last;
+    final totalW = list.fold<double>(0, (sum, n) => sum + n.width);
+    final gap = ((last.x + last.width) - first.x - totalW) / (list.length - 1);
+    double cursor = first.x;
+    final map = <String, double>{};
+    for (final n in list) {
+      map[n.id] = cursor;
+      cursor += n.width + gap;
+    }
+    final next = nodes.map((n) => map.containsKey(n.id) ? n.copyWith(x: map[n.id]) : n).toList();
+    _replaceNodes(next);
+    saveProject();
+    notifyListeners();
+  }
+
+  void distributeVertical() {
+    final list = selectedNodesList..sort((a, b) => a.y.compareTo(b.y));
+    if (list.length < 3) return;
+    pushUndoSnapshot();
+    final first = list.first;
+    final last = list.last;
+    final totalH = list.fold<double>(0, (sum, n) => sum + n.height);
+    final gap = ((last.y + last.height) - first.y - totalH) / (list.length - 1);
+    double cursor = first.y;
+    final map = <String, double>{};
+    for (final n in list) {
+      map[n.id] = cursor;
+      cursor += n.height + gap;
+    }
+    final next = nodes.map((n) => map.containsKey(n.id) ? n.copyWith(y: map[n.id]) : n).toList();
+    _replaceNodes(next);
+    saveProject();
+    notifyListeners();
+  }
+
   void updateParentForSelected() {
     final sel = selectedNode;
     if (sel == null || sel.type == NodeType.frame) return;
@@ -699,9 +864,10 @@ class EditorController extends ChangeNotifier {
       name: '${sel.name} Copy',
       x: sel.x + 20,
       y: sel.y + 20,
+      groupId: null,
     );
     _replaceNodes([...nodes, dup]);
-    _selectedNodeId = dup.id;
+    selectNode(dup.id);
     if (dup.iconSvgRaw != null && dup.iconSvgRaw!.isNotEmpty) {
       _loadSvgToCache(dup.id, dup.iconSvgRaw!);
     }
@@ -710,14 +876,15 @@ class EditorController extends ChangeNotifier {
   }
 
   void deleteSelected() {
-    final sel = selectedNode;
-    if (sel == null) return;
+    final ids = selectedNodeIds;
+    if (ids.isEmpty) return;
     pushUndoSnapshot();
     final next = nodes
-        .where((n) => n.id != sel.id && n.parentFrameId != sel.id)
+        .where((n) => !ids.contains(n.id) && !ids.contains(n.parentFrameId))
         .toList();
     _replaceNodes(next);
     _selectedNodeId = null;
+    _multiSelectedIds.clear();
     saveProject();
     notifyListeners();
   }

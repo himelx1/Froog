@@ -34,12 +34,12 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Future<void> _createProject() async {
-    final ctrl = TextEditingController(text: 'Mobile UI ${_projects.length + 1}');
+    final ctrl = TextEditingController(text: 'Design ${_projects.length + 1}');
     final name = await showDialog<String>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text(
-          'New Froog Project',
+          'New Blank Project',
           style: FroogTheme.uiText(size: 13.5, weight: FontWeight.w600),
         ),
         content: TextField(
@@ -76,6 +76,57 @@ class _HomeScreenState extends State<HomeScreen> {
     _loadProjects();
   }
 
+  Future<void> _importJsonDialog() async {
+    final ctrl = TextEditingController();
+    final raw = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(
+          'Import Project JSON',
+          style: FroogTheme.uiText(size: 13.5, weight: FontWeight.w600),
+        ),
+        content: SizedBox(
+          width: 300,
+          child: TextField(
+            controller: ctrl,
+            maxLines: 6,
+            style: FroogTheme.uiText(size: 11),
+            decoration: const InputDecoration(
+              hintText: 'Paste .froog.json content here...',
+              border: OutlineInputBorder(),
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Cancel'),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(backgroundColor: FroogTheme.accent),
+            onPressed: () => Navigator.pop(ctx, ctrl.text),
+            child: const Text('Import'),
+          ),
+        ],
+      ),
+    );
+    if (raw == null || raw.trim().isEmpty || !mounted) return;
+    try {
+      await context.read<EditorController>().importProjectJson(raw);
+      if (!mounted) return;
+      await Navigator.push(
+        context,
+        MaterialPageRoute(builder: (_) => const EditorScreen()),
+      );
+      _loadProjects();
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Invalid JSON: $e')),
+      );
+    }
+  }
+
   Future<void> _openProject(FroogProject p) async {
     context.read<EditorController>().openProject(p);
     await Navigator.push(
@@ -110,10 +161,7 @@ class _HomeScreenState extends State<HomeScreen> {
               alignment: Alignment.center,
               child: Text(
                 'F',
-                style: FroogTheme.uiText(
-                  size: 13,
-                  weight: FontWeight.w700,
-                ),
+                style: FroogTheme.uiText(size: 13, weight: FontWeight.w700),
               ),
             ),
             const SizedBox(width: 8),
@@ -121,17 +169,14 @@ class _HomeScreenState extends State<HomeScreen> {
               'Froog',
               style: FroogTheme.uiText(size: 14, weight: FontWeight.w600),
             ),
-            const SizedBox(width: 6),
-            Text(
-              'UI Studio',
-              style: FroogTheme.uiText(
-                size: 11,
-                color: FroogTheme.textMuted,
-              ),
-            ),
           ],
         ),
         actions: [
+          IconButton(
+            tooltip: 'Import JSON',
+            icon: const Icon(Icons.file_upload_outlined, size: 19),
+            onPressed: _importJsonDialog,
+          ),
           IconButton(
             tooltip: 'Settings',
             icon: const Icon(Icons.settings_outlined, size: 19),
@@ -146,18 +191,15 @@ class _HomeScreenState extends State<HomeScreen> {
           child: Divider(height: 1, color: FroogTheme.border),
         ),
       ),
-      floatingActionButton: FloatingActionButton.extended(
+      floatingActionButton: FloatingActionButton(
         backgroundColor: FroogTheme.accent,
         foregroundColor: FroogTheme.textPrimary,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(FroogTheme.rMedium),
+          borderRadius: BorderRadius.circular(10),
         ),
-        icon: const Icon(Icons.add, size: 18),
-        label: Text(
-          'New Design',
-          style: FroogTheme.uiText(size: 12, weight: FontWeight.w600),
-        ),
+        tooltip: 'New Blank Project',
         onPressed: _createProject,
+        child: const Icon(Icons.add, size: 22),
       ),
       body: _loading
           ? const Center(
@@ -170,23 +212,15 @@ class _HomeScreenState extends State<HomeScreen> {
                     children: [
                       const Icon(
                         Icons.crop_free,
-                        size: 40,
+                        size: 38,
                         color: FroogTheme.textMuted,
                       ),
                       const SizedBox(height: 10),
                       Text(
-                        'No designs yet',
+                        'No projects',
                         style: FroogTheme.uiText(
                           size: 13,
                           weight: FontWeight.w600,
-                        ),
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        'Tap "New Design" to start framing a screen.',
-                        style: FroogTheme.uiText(
-                          size: 11.5,
-                          color: FroogTheme.textMuted,
                         ),
                       ),
                     ],
@@ -228,8 +262,8 @@ class _HomeScreenState extends State<HomeScreen> {
                                 ),
                                 child: const Center(
                                   child: Icon(
-                                    Icons.smartphone_outlined,
-                                    size: 32,
+                                    Icons.crop_free,
+                                    size: 28,
                                     color: FroogTheme.textMuted,
                                   ),
                                 ),
@@ -254,7 +288,7 @@ class _HomeScreenState extends State<HomeScreen> {
                                           ),
                                         ),
                                         Text(
-                                          '$pageCount screen${pageCount == 1 ? '' : 's'} · $layerCount layers',
+                                          '$pageCount pg · $layerCount layers',
                                           style: FroogTheme.uiText(
                                             size: 9.5,
                                             color: FroogTheme.textMuted,

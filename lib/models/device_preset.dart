@@ -25,6 +25,8 @@ class DevicePresets {
     'Vivo',
     'Oppo',
     'Tablet',
+    'Web',
+    'Icon',
   ];
 
   static const List<DevicePreset> all = [
@@ -38,7 +40,7 @@ class DevicePresets {
     DevicePreset(brand: 'iPhone', name: 'iPhone 16 Pro', width: 402, height: 874, cornerRadius: 55),
     DevicePreset(brand: 'iPhone', name: 'iPhone 16 Pro Max', width: 440, height: 956, cornerRadius: 55),
 
-    // Tecno models (logical dp approximations)
+    // Tecno models
     DevicePreset(brand: 'Tecno', name: 'Tecno Spark 20', width: 360, height: 806, cornerRadius: 24),
     DevicePreset(brand: 'Tecno', name: 'Tecno Spark 20 Pro+', width: 393, height: 873, cornerRadius: 32),
     DevicePreset(brand: 'Tecno', name: 'Tecno Camon 30', width: 393, height: 876, cornerRadius: 32),
@@ -61,6 +63,19 @@ class DevicePresets {
     DevicePreset(brand: 'Tablet', name: 'iPad mini', width: 744, height: 1133, cornerRadius: 24),
     DevicePreset(brand: 'Tablet', name: 'iPad Air / Pro 11"', width: 834, height: 1194, cornerRadius: 24),
     DevicePreset(brand: 'Tablet', name: 'Android Tablet 10"', width: 800, height: 1280, cornerRadius: 16),
+
+    // Web / Desktop
+    DevicePreset(brand: 'Web', name: 'Desktop 1440', width: 1440, height: 900, cornerRadius: 0),
+    DevicePreset(brand: 'Web', name: 'Laptop 1280', width: 1280, height: 720, cornerRadius: 0),
+    DevicePreset(brand: 'Web', name: 'Full HD 1920', width: 1920, height: 1080, cornerRadius: 0),
+    DevicePreset(brand: 'Web', name: 'MacBook 1536', width: 1536, height: 864, cornerRadius: 0),
+    DevicePreset(brand: 'Web', name: 'Small Web 1024', width: 1024, height: 768, cornerRadius: 0),
+
+    // Icon & Social artboards
+    DevicePreset(brand: 'Icon', name: 'App Icon 512', width: 512, height: 512, cornerRadius: 112),
+    DevicePreset(brand: 'Icon', name: 'App Icon 1024', width: 1024, height: 1024, cornerRadius: 224),
+    DevicePreset(brand: 'Icon', name: 'Icon Tile 128', width: 128, height: 128, cornerRadius: 16),
+    DevicePreset(brand: 'Icon', name: 'Vector Icon 64', width: 64, height: 64, cornerRadius: 8),
   ];
 
   static List<DevicePreset> byBrand(String brand) =>

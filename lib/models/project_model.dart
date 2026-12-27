@@ -49,12 +49,14 @@ class FroogProject {
   final String name;
   final DateTime updatedAt;
   final List<DesignPage> pages;
+  final List<int> colorTokens; // Saved reusable brand colors across screens
 
   const FroogProject({
     required this.id,
     required this.name,
     required this.updatedAt,
     required this.pages,
+    this.colorTokens = const [0xFF0D99FF, 0xFF14AE5C, 0xFFFFCD29, 0xFFF24822],
   });
 
   FroogProject copyWith({
@@ -62,12 +64,14 @@ class FroogProject {
     String? name,
     DateTime? updatedAt,
     List<DesignPage>? pages,
+    List<int>? colorTokens,
   }) {
     return FroogProject(
       id: id ?? this.id,
       name: name ?? this.name,
       updatedAt: updatedAt ?? this.updatedAt,
       pages: pages ?? this.pages,
+      colorTokens: colorTokens ?? this.colorTokens,
     );
   }
 
@@ -76,6 +80,7 @@ class FroogProject {
         'name': name,
         'updatedAt': updatedAt.toIso8601String(),
         'pages': pages.map((p) => p.toJson()).toList(),
+        'colorTokens': colorTokens,
       };
 
   factory FroogProject.fromJson(Map<String, dynamic> json) => FroogProject(
@@ -86,5 +91,9 @@ class FroogProject {
         pages: (json['pages'] as List<dynamic>? ?? [])
             .map((e) => DesignPage.fromJson(e as Map<String, dynamic>))
             .toList(),
+        colorTokens: (json['colorTokens'] as List<dynamic>?)
+                ?.map((e) => (e as num).toInt())
+                .toList() ??
+            const [0xFF0D99FF, 0xFF14AE5C, 0xFFFFCD29, 0xFFF24822],
       );
 }

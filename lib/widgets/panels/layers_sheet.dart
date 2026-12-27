@@ -25,9 +25,10 @@ class LayersSheet extends StatelessWidget {
     final editor = context.watch<EditorController>();
     final project = editor.project;
     final displayNodes = editor.nodes.reversed.toList();
+    final selCount = editor.selectedNodeIds.length;
 
     return Container(
-      height: 280,
+      height: 290,
       color: FroogTheme.surface.withOpacity(0.96),
       child: Column(
         children: [
@@ -42,10 +43,33 @@ class LayersSheet extends StatelessWidget {
             child: Row(
               children: [
                 Text(
-                  'Layers',
+                  selCount > 1 ? 'Layers ($selCount)' : 'Layers',
                   style: FroogTheme.uiText(size: 11.5, weight: FontWeight.w600),
                 ),
-                const SizedBox(width: 8),
+                const SizedBox(width: 6),
+                Tooltip(
+                  message: 'Multi-select',
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(4),
+                    onTap: editor.toggleMultiSelectMode,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
+                      decoration: BoxDecoration(
+                        color: editor.multiSelectMode
+                            ? FroogTheme.accent
+                            : FroogTheme.surfaceElevated,
+                        borderRadius: BorderRadius.circular(4),
+                        border: Border.all(color: FroogTheme.border, width: 0.7),
+                      ),
+                      child: const Icon(
+                        Icons.checklist,
+                        size: 12,
+                        color: FroogTheme.textPrimary,
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 6),
                 if (project != null)
                   Expanded(
                     child: SingleChildScrollView(
@@ -131,7 +155,7 @@ class LayersSheet extends StatelessWidget {
                     onReorder: editor.reorderLayers,
                     itemBuilder: (ctx, i) {
                       final node = displayNodes[i];
-                      final isSel = editor.selectedNode?.id == node.id;
+                      final isSel = editor.selectedNodeIds.contains(node.id);
                       final indent = node.parentFrameId != null ? 14.0 : 0.0;
 
                       return Container(
@@ -147,7 +171,10 @@ class LayersSheet extends StatelessWidget {
                           ),
                         ),
                         child: InkWell(
-                          onTap: () => editor.selectNode(node.id),
+                          onTap: () => editor.selectNode(
+                            node.id,
+                            additive: editor.multiSelectMode,
+                          ),
                           child: Padding(
                             padding: EdgeInsets.only(left: 10 + indent, right: 4),
                             child: Row(
@@ -159,7 +186,16 @@ class LayersSheet extends StatelessWidget {
                                       ? FroogTheme.accent
                                       : FroogTheme.textMuted,
                                 ),
-                                const SizedBox(width: 8),
+                                const SizedBox(width: 6),
+                                if (node.groupId != null)
+                                  const Padding(
+                                    padding: EdgeInsets.only(right: 4),
+                                    child: Icon(
+                                      Icons.folder_outlined,
+                                      size: 11,
+                                      color: FroogTheme.accent,
+                                    ),
+                                  ),
                                 Expanded(
                                   child: GestureDetector(
                                     onDoubleTap: () =>
@@ -243,24 +279,34 @@ class LayersSheet extends StatelessWidget {
                   ),
           ),
 
-          if (editor.selectedNode != null)
+          if (selCount > 0)
             Container(
               height: 34,
-              padding: const EdgeInsets.symmetric(horizontal: 6),
+              padding: const EdgeInsets.symmetric(horizontal: 4),
               decoration: const BoxDecoration(
                 border: Border(top: BorderSide(color: FroogTheme.border, width: 1)),
               ),
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.spaceAround,
                 children: [
-                  _miniAction(Icons.arrow_upward, 'Bring Forward', editor.bringForward),
-                  _miniAction(Icons.arrow_downward, 'Send Backward', editor.sendBackward),
-                  _miniAction(
-                    Icons.edit_outlined,
-                    'Rename',
-                    () => _showRenameDialog(context, editor, editor.selectedNode!),
-                  ),
-                  _miniAction(Icons.copy_outlined, 'Duplicate', editor.duplicateSelected),
+                  if (selCount >= 2) ...[
+                    _miniAction(Icons.create_new_folder_outlined, 'Group', editor.groupSelected),
+                    _miniAction(Icons.folder_off_outlined, 'Ungroup', editor.ungroupSelected),
+                  ],
+                  if (selCount >= 3) ...[
+                    _miniAction(Icons.horizontal_distribute, 'Distribute H', editor.distributeHorizontal),
+                    _miniAction(Icons.vertical_distribute, 'Distribute V', editor.distributeVertical),
+                  ],
+                  if (selCount == 1) ...[
+                    _miniAction(Icons.arrow_upward, 'Forward', editor.bringForward),
+                    _miniAction(Icons.arrow_downward, 'Backward', editor.sendBackward),
+                    _miniAction(
+                      Icons.edit_outlined,
+                      'Rename',
+                      () => _showRenameDialog(context, editor, editor.selectedNode!),
+                    ),
+                    _miniAction(Icons.copy_outlined, 'Duplicate', editor.duplicateSelected),
+                  ],
                   _miniAction(
                     Icons.delete_outline,
                     'Delete',
@@ -287,7 +333,7 @@ class LayersSheet extends StatelessWidget {
         borderRadius: BorderRadius.circular(4),
         onTap: onTap,
         child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
           child: Icon(icon, size: 15, color: color),
         ),
       ),

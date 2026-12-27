@@ -92,13 +92,15 @@ class _FroogCanvasState extends State<FroogCanvas> {
                 size: Size(constraints.maxWidth, constraints.maxHeight),
                 painter: FroogCanvasPainter(
                   nodes: editor.nodes,
-                  selectedNodeId: editor.selectedNode?.id,
+                  selectedNodeIds: editor.selectedNodeIds,
+                  primarySelectedId: editor.selectedNode?.id,
                   pan: editor.pan,
                   zoom: editor.zoom,
                   backgroundColor: page?.backgroundColor ?? 0xFF1E1E1E,
                   showGrid: settings.showGrid,
                   gridSize: settings.gridSize,
                   showSafeArea: settings.showSafeArea,
+                  showDistances: editor.showDistances,
                   snapGuideX: editor.snapGuideX,
                   snapGuideY: editor.snapGuideY,
                   imageCache: editor.imageCache,
@@ -107,7 +109,6 @@ class _FroogCanvasState extends State<FroogCanvas> {
               ),
             ),
 
-            // Minimal subtle hint ONLY when project is completely blank
             if (editor.nodes.isEmpty)
               IgnorePointer(
                 child: Center(
@@ -145,6 +146,7 @@ class _FroogCanvasState extends State<FroogCanvas> {
       _mode = _GestureMode.pinchZoom;
       editor.snapGuideX = null;
       editor.snapGuideY = null;
+      editor.showDistances = false;
       final pts = _pointers.values.toList();
       _pinchStartFocal = (pts[0] + pts[1]) / 2;
       _pinchStartDist = math.max(10.0, (pts[0] - pts[1]).distance);
@@ -164,8 +166,7 @@ class _FroogCanvasState extends State<FroogCanvas> {
     final canvasPt = editor.screenToCanvas(e.localPosition);
     final sel = editor.selectedNode;
 
-    // Priority 1: Resize handles (28dp hit radius)
-    if (sel != null && !sel.locked && sel.visible) {
+    if (sel != null && !sel.locked && sel.visible && editor.selectedNodeIds.length == 1) {
       final handle = _hitTestHandle(sel, e.localPosition, editor);
       if (handle != null) {
         _mode = _GestureMode.resizeNode;
@@ -175,12 +176,13 @@ class _FroogCanvasState extends State<FroogCanvas> {
       }
     }
 
-    // Priority 2: Hit topmost visible node
     final hit = _hitTestNode(editor.nodes, canvasPt);
     if (hit != null) {
       _hitCandidateId = hit.id;
-      editor.selectNode(hit.id);
-      if (!hit.locked) {
+      if (!editor.selectedNodeIds.contains(hit.id) || editor.multiSelectMode) {
+        editor.selectNode(hit.id, additive: editor.multiSelectMode);
+      }
+      if (!hit.locked && !editor.multiSelectMode) {
         _mode = _GestureMode.dragNode;
         _nodeStart = hit;
       } else {
@@ -230,11 +232,18 @@ class _FroogCanvasState extends State<FroogCanvas> {
         editor.pushUndoSnapshot();
         _undoRecordedForGesture = true;
       }
+      editor.showDistances = true;
       final start = _nodeStart!;
 
       if (start.type == NodeType.frame) {
         final stepCanvas = stepDelta / editor.zoom;
         editor.moveFrameWithChildren(start.id, stepCanvas.dx, stepCanvas.dy);
+        return;
+      }
+
+      if (editor.selectedNodeIds.length > 1) {
+        final stepCanvas = stepDelta / editor.zoom;
+        editor.moveSelectedGroupBy(stepCanvas.dx, stepCanvas.dy);
         return;
       }
 
@@ -374,13 +383,14 @@ class _FroogCanvasState extends State<FroogCanvas> {
       }
 
       if (_undoRecordedForGesture) {
-        if (_mode == _GestureMode.dragNode) {
+        if (_mode == _GestureMode.dragNode && editor.selectedNodeIds.length == 1) {
           editor.updateParentForSelected();
         }
         editor.saveProject();
       }
       editor.snapGuideX = null;
       editor.snapGuideY = null;
+      editor.showDistances = false;
       _mode = _GestureMode.idle;
       _activeHandle = null;
       _nodeStart = null;
