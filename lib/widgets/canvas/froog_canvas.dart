@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 import '../../models/design_node.dart';
 import '../../state/editor_controller.dart';
 import '../../state/settings_controller.dart';
+import '../../theme/froog_theme.dart';
 import 'canvas_painter.dart';
 
 enum _GestureMode {
@@ -21,14 +22,6 @@ enum _Handle {
   bottomLeft,
 }
 
-/// Strict multi-touch gesture state machine:
-/// - 2+ pointers ALWAYS own pan & pinch-zoom (cancels active drag/resize safely).
-/// - 1 pointer priority:
-///   1) Resize handle on selected unlocked node (generous 28dp invisible hit target)
-///   2) Drag inside selected unlocked node (4px slop threshold)
-///   3) Tap to select topmost visible node
-///   4) Drag on empty canvas to pan
-/// - Undo snapshot pushed strictly ONCE on pointer-up after real movement.
 class FroogCanvas extends StatefulWidget {
   const FroogCanvas({super.key});
 
@@ -40,7 +33,6 @@ class _FroogCanvasState extends State<FroogCanvas> {
   final Map<int, Offset> _pointers = {};
   _GestureMode _mode = _GestureMode.idle;
 
-  // Single pointer state
   Offset _downScreen = Offset.zero;
   Offset _lastScreen = Offset.zero;
   bool _passedSlop = false;
@@ -49,7 +41,9 @@ class _FroogCanvasState extends State<FroogCanvas> {
   DesignNode? _nodeStart;
   String? _hitCandidateId;
 
-  // Two-finger pinch state
+  DateTime? _lastTapTime;
+  String? _lastTapNodeId;
+
   Offset _pinchStartPan = Offset.zero;
   double _pinchStartZoom = 1.0;
   Offset _pinchStartFocal = Offset.zero;
@@ -72,44 +66,82 @@ class _FroogCanvasState extends State<FroogCanvas> {
           });
         }
 
-        return Listener(
-          behavior: HitTestBehavior.opaque,
-          onPointerDown: (e) => _onPointerDown(e, editor, settings.snapToGrid, settings.gridSize),
-          onPointerMove: (e) => _onPointerMove(e, editor, settings.snapToGrid, settings.gridSize),
-          onPointerUp: (e) => _onPointerUp(e, editor),
-          onPointerCancel: (e) => _onPointerUp(e, editor),
-          child: CustomPaint(
-            size: Size(constraints.maxWidth, constraints.maxHeight),
-            painter: FroogCanvasPainter(
-              nodes: editor.nodes,
-              selectedNodeId: editor.selectedNode?.id,
-              pan: editor.pan,
-              zoom: editor.zoom,
-              backgroundColor: page?.backgroundColor ?? 0xFF1E1E1E,
-              showGrid: settings.showGrid,
-              gridSize: settings.gridSize,
-              showSafeArea: settings.showSafeArea,
-              snapGuideX: editor.snapGuideX,
-              snapGuideY: editor.snapGuideY,
-              imageCache: editor.imageCache,
-              svgCache: editor.svgCache,
+        return Stack(
+          fit: StackFit.expand,
+          children: [
+            Listener(
+              behavior: HitTestBehavior.opaque,
+              onPointerDown: (e) => _onPointerDown(e, editor),
+              onPointerMove: (e) => _onPointerMove(
+                e,
+                editor,
+                settings.snapToGrid,
+                settings.gridSize,
+              ),
+              onPointerUp: (e) => _onPointerUp(
+                e,
+                editor,
+                Size(constraints.maxWidth, constraints.maxHeight),
+              ),
+              onPointerCancel: (e) => _onPointerUp(
+                e,
+                editor,
+                Size(constraints.maxWidth, constraints.maxHeight),
+              ),
+              child: CustomPaint(
+                size: Size(constraints.maxWidth, constraints.maxHeight),
+                painter: FroogCanvasPainter(
+                  nodes: editor.nodes,
+                  selectedNodeId: editor.selectedNode?.id,
+                  pan: editor.pan,
+                  zoom: editor.zoom,
+                  backgroundColor: page?.backgroundColor ?? 0xFF1E1E1E,
+                  showGrid: settings.showGrid,
+                  gridSize: settings.gridSize,
+                  showSafeArea: settings.showSafeArea,
+                  snapGuideX: editor.snapGuideX,
+                  snapGuideY: editor.snapGuideY,
+                  imageCache: editor.imageCache,
+                  svgCache: editor.svgCache,
+                ),
+              ),
             ),
-          ),
+
+            // Minimal subtle hint ONLY when project is completely blank
+            if (editor.nodes.isEmpty)
+              IgnorePointer(
+                child: Center(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(
+                        Icons.crop_free,
+                        size: 28,
+                        color: FroogTheme.textMuted,
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        'Blank canvas',
+                        style: FroogTheme.uiText(
+                          size: 12,
+                          weight: FontWeight.w500,
+                          color: FroogTheme.textMuted,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+          ],
         );
       },
     );
   }
 
-  void _onPointerDown(
-    PointerDownEvent e,
-    EditorController editor,
-    bool snapToGrid,
-    double gridSize,
-  ) {
+  void _onPointerDown(PointerDownEvent e, EditorController editor) {
     _pointers[e.pointer] = e.localPosition;
 
     if (_pointers.length >= 2) {
-      // Two fingers ALWAYS take over pan & pinch-zoom cleanly.
       _mode = _GestureMode.pinchZoom;
       editor.snapGuideX = null;
       editor.snapGuideY = null;
@@ -132,7 +164,7 @@ class _FroogCanvasState extends State<FroogCanvas> {
     final canvasPt = editor.screenToCanvas(e.localPosition);
     final sel = editor.selectedNode;
 
-    // Priority 1: Resize handles on selected unlocked node (28dp hit radius)
+    // Priority 1: Resize handles (28dp hit radius)
     if (sel != null && !sel.locked && sel.visible) {
       final handle = _hitTestHandle(sel, e.localPosition, editor);
       if (handle != null) {
@@ -143,22 +175,16 @@ class _FroogCanvasState extends State<FroogCanvas> {
       }
     }
 
-    // Priority 2: Hit-test topmost visible node
+    // Priority 2: Hit topmost visible node
     final hit = _hitTestNode(editor.nodes, canvasPt);
     if (hit != null) {
       _hitCandidateId = hit.id;
-      if (!hit.locked && editor.selectedNode?.id == hit.id) {
+      editor.selectNode(hit.id);
+      if (!hit.locked) {
         _mode = _GestureMode.dragNode;
         _nodeStart = hit;
       } else {
-        // Select on tap; allow immediate drag if unlocked
-        editor.selectNode(hit.id);
-        if (!hit.locked) {
-          _mode = _GestureMode.dragNode;
-          _nodeStart = hit;
-        } else {
-          _mode = _GestureMode.panCanvas;
-        }
+        _mode = _GestureMode.panCanvas;
       }
     } else {
       _mode = _GestureMode.panCanvas;
@@ -205,7 +231,6 @@ class _FroogCanvasState extends State<FroogCanvas> {
         _undoRecordedForGesture = true;
       }
       final start = _nodeStart!;
-      final canvasDelta = totalDelta / editor.zoom;
 
       if (start.type == NodeType.frame) {
         final stepCanvas = stepDelta / editor.zoom;
@@ -213,10 +238,10 @@ class _FroogCanvasState extends State<FroogCanvas> {
         return;
       }
 
+      final canvasDelta = totalDelta / editor.zoom;
       double nx = start.x + canvasDelta.dx;
       double ny = start.y + canvasDelta.dy;
 
-      // Snap-to-grid + frame center guide
       editor.snapGuideX = null;
       editor.snapGuideY = null;
       if (snapToGrid && gridSize >= 2) {
@@ -303,8 +328,7 @@ class _FroogCanvasState extends State<FroogCanvas> {
       }
 
       if (s.aspectLocked && s.height > 0) {
-        final ratio = s.width / s.height;
-        h = w / ratio;
+        h = w / (s.width / s.height);
       }
 
       if (snapToGrid && gridSize >= 2) {
@@ -323,15 +347,36 @@ class _FroogCanvasState extends State<FroogCanvas> {
     }
   }
 
-  void _onPointerUp(PointerEvent e, EditorController editor) {
+  void _onPointerUp(PointerEvent e, EditorController editor, Size viewport) {
     _pointers.remove(e.pointer);
 
     if (_pointers.isEmpty) {
-      if (!_passedSlop && _hitCandidateId == null && _mode == _GestureMode.panCanvas) {
-        // Pure tap on empty canvas deselects node & closes drawer cleanly
-        editor.selectNode(null);
+      final now = DateTime.now();
+      final isDoubleTap = _lastTapTime != null &&
+          now.difference(_lastTapTime!).inMilliseconds < 320 &&
+          _lastTapNodeId == _hitCandidateId;
+
+      if (!_passedSlop) {
+        if (_hitCandidateId == null && _mode == _GestureMode.panCanvas) {
+          if (isDoubleTap) {
+            editor.fitToViewport(viewport);
+          } else {
+            editor.selectNode(null);
+          }
+        } else if (isDoubleTap && _hitCandidateId != null) {
+          final sel = editor.selectedNode;
+          if (sel != null && sel.type == NodeType.text) {
+            _showEditTextDialog(context, editor, sel);
+          }
+        }
+        _lastTapTime = now;
+        _lastTapNodeId = _hitCandidateId;
       }
+
       if (_undoRecordedForGesture) {
+        if (_mode == _GestureMode.dragNode) {
+          editor.updateParentForSelected();
+        }
         editor.saveProject();
       }
       editor.snapGuideX = null;
@@ -342,9 +387,53 @@ class _FroogCanvasState extends State<FroogCanvas> {
       _undoRecordedForGesture = false;
       _passedSlop = false;
     } else if (_pointers.length == 1 && _mode == _GestureMode.pinchZoom) {
-      // Drop smoothly back to idle so remaining finger never jumps the camera
       _mode = _GestureMode.idle;
     }
+  }
+
+  void _showEditTextDialog(
+    BuildContext context,
+    EditorController editor,
+    DesignNode node,
+  ) {
+    final ctrl = TextEditingController(text: node.text);
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(
+          'Edit Text',
+          style: FroogTheme.uiText(size: 13, weight: FontWeight.w600),
+        ),
+        content: TextField(
+          controller: ctrl,
+          autofocus: true,
+          maxLines: 3,
+          style: FroogTheme.uiText(size: 12),
+          decoration: const InputDecoration(
+            isDense: true,
+            border: OutlineInputBorder(),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Cancel'),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(backgroundColor: FroogTheme.accent),
+            onPressed: () {
+              editor.updateNode(
+                node.copyWith(text: ctrl.text),
+                recordUndo: true,
+                persist: true,
+              );
+              Navigator.pop(ctx);
+            },
+            child: const Text('Done'),
+          ),
+        ],
+      ),
+    );
   }
 
   _Handle? _hitTestHandle(
@@ -366,7 +455,6 @@ class _FroogCanvasState extends State<FroogCanvas> {
   }
 
   DesignNode? _hitTestNode(List<DesignNode> nodes, Offset canvasPt) {
-    // Check in reverse z-order (topmost first), preferring children over frames
     for (int i = nodes.length - 1; i >= 0; i--) {
       final n = nodes[i];
       if (!n.visible || n.type == NodeType.frame) continue;

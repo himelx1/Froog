@@ -5,6 +5,9 @@ enum NodeType {
   rectangle,
   ellipse,
   line,
+  arrow,
+  polygon,
+  star,
   text,
   image,
   icon,
@@ -137,7 +140,7 @@ class ShadowEffect {
   final double offsetX;
   final double offsetY;
   final double blur;
-  final bool isGlow; // if true, renders centered glow
+  final bool isGlow;
 
   const ShadowEffect({
     this.enabled = false,
@@ -269,34 +272,37 @@ class DesignNode {
   final double height;
   final double rotation; // degrees
   final bool aspectLocked;
+  final bool flipH;
+  final bool flipV;
+  final int sides; // for polygon/star
 
   final double opacity; // 0..1
   final bool visible;
   final bool locked;
-  final bool clipContent; // for frames
+  final bool clipContent;
 
   final CornerRadius cornerRadius;
   final FillStyle fill;
   final StrokeStyle stroke;
   final ShadowEffect shadow;
-  final double layerBlur; // 0..30
+  final double layerBlur;
 
-  // Text properties
+  // Text
   final String text;
   final String fontFamily;
   final double fontSize;
-  final int fontWeight; // 400..800
+  final int fontWeight;
   final double lineHeight;
   final double letterSpacing;
   final NodeTextAlign textAlign;
 
-  // Image properties
-  final String? imagePath; // local file path or base64
+  // Image
+  final String? imagePath;
   final ImageFitMode imageFit;
 
-  // CDN Icon properties (Iconify name e.g. "lucide:home")
+  // CDN Icon
   final String? iconName;
-  final String? iconSvgRaw; // cached SVG string for offline & fast rendering
+  final String? iconSvgRaw;
 
   const DesignNode({
     required this.id,
@@ -310,6 +316,9 @@ class DesignNode {
     required this.height,
     this.rotation = 0.0,
     this.aspectLocked = false,
+    this.flipH = false,
+    this.flipV = false,
+    this.sides = 6,
     this.opacity = 1.0,
     this.visible = true,
     this.locked = false,
@@ -346,6 +355,9 @@ class DesignNode {
     double? height,
     double? rotation,
     bool? aspectLocked,
+    bool? flipH,
+    bool? flipV,
+    int? sides,
     double? opacity,
     bool? visible,
     bool? locked,
@@ -381,6 +393,9 @@ class DesignNode {
       height: height ?? this.height,
       rotation: rotation ?? this.rotation,
       aspectLocked: aspectLocked ?? this.aspectLocked,
+      flipH: flipH ?? this.flipH,
+      flipV: flipV ?? this.flipV,
+      sides: sides ?? this.sides,
       opacity: opacity ?? this.opacity,
       visible: visible ?? this.visible,
       locked: locked ?? this.locked,
@@ -420,6 +435,9 @@ class DesignNode {
         'height': height,
         'rotation': rotation,
         'aspectLocked': aspectLocked,
+        'flipH': flipH,
+        'flipV': flipV,
+        'sides': sides,
         'opacity': opacity,
         'visible': visible,
         'locked': locked,
@@ -457,6 +475,9 @@ class DesignNode {
         height: (json['height'] as num?)?.toDouble() ?? 100.0,
         rotation: (json['rotation'] as num?)?.toDouble() ?? 0.0,
         aspectLocked: json['aspectLocked'] as bool? ?? false,
+        flipH: json['flipH'] as bool? ?? false,
+        flipV: json['flipV'] as bool? ?? false,
+        sides: (json['sides'] as num?)?.toInt() ?? 6,
         opacity: (json['opacity'] as num?)?.toDouble() ?? 1.0,
         visible: json['visible'] as bool? ?? true,
         locked: json['locked'] as bool? ?? false,

@@ -11,10 +11,13 @@ class LayersSheet extends StatelessWidget {
         NodeType.frame => Icons.crop_free,
         NodeType.rectangle => Icons.crop_square,
         NodeType.ellipse => Icons.circle_outlined,
+        NodeType.polygon => Icons.hexagon_outlined,
+        NodeType.star => Icons.star_outline,
         NodeType.line => Icons.horizontal_rule,
-        NodeType.text => Icons.text_fields,
+        NodeType.arrow => Icons.arrow_right_alt,
+        NodeType.text => Icons.title,
         NodeType.image => Icons.image_outlined,
-        NodeType.icon => Icons.star_outline,
+        NodeType.icon => Icons.interests_outlined,
       };
 
   @override
@@ -24,16 +27,12 @@ class LayersSheet extends StatelessWidget {
     final displayNodes = editor.nodes.reversed.toList();
 
     return Container(
-      height: 290,
-      decoration: const BoxDecoration(
-        color: FroogTheme.surface,
-        border: Border(top: BorderSide(color: FroogTheme.border, width: 1)),
-      ),
+      height: 280,
+      color: FroogTheme.surface.withOpacity(0.96),
       child: Column(
         children: [
-          // Header + Page switcher
           Container(
-            height: 38,
+            height: 36,
             padding: const EdgeInsets.symmetric(horizontal: 10),
             decoration: const BoxDecoration(
               border: Border(
@@ -44,7 +43,7 @@ class LayersSheet extends StatelessWidget {
               children: [
                 Text(
                   'Layers',
-                  style: FroogTheme.uiText(size: 12, weight: FontWeight.w600),
+                  style: FroogTheme.uiText(size: 11.5, weight: FontWeight.w600),
                 ),
                 const SizedBox(width: 8),
                 if (project != null)
@@ -61,8 +60,8 @@ class LayersSheet extends StatelessWidget {
                                 onTap: () => editor.switchPage(i),
                                 child: Container(
                                   padding: const EdgeInsets.symmetric(
-                                    horizontal: 7,
-                                    vertical: 3,
+                                    horizontal: 6,
+                                    vertical: 2,
                                   ),
                                   decoration: BoxDecoration(
                                     color: i == editor.activePageIndex
@@ -79,7 +78,7 @@ class LayersSheet extends StatelessWidget {
                                   child: Text(
                                     project.pages[i].name,
                                     style: FroogTheme.uiText(
-                                      size: 10,
+                                      size: 9.5,
                                       color: i == editor.activePageIndex
                                           ? FroogTheme.accent
                                           : FroogTheme.textSecondary,
@@ -92,13 +91,13 @@ class LayersSheet extends StatelessWidget {
                             onTap: editor.addPage,
                             borderRadius: BorderRadius.circular(4),
                             child: Container(
-                              padding: const EdgeInsets.all(3),
+                              padding: const EdgeInsets.all(2),
                               decoration: BoxDecoration(
                                 color: FroogTheme.surfaceElevated,
                                 borderRadius: BorderRadius.circular(4),
                                 border: Border.all(color: FroogTheme.border),
                               ),
-                              child: const Icon(Icons.add, size: 13),
+                              child: const Icon(Icons.add, size: 12),
                             ),
                           ),
                         ],
@@ -108,22 +107,21 @@ class LayersSheet extends StatelessWidget {
                 IconButton(
                   visualDensity: VisualDensity.compact,
                   padding: EdgeInsets.zero,
-                  constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
-                  icon: const Icon(Icons.close, size: 16),
+                  constraints: const BoxConstraints(minWidth: 26, minHeight: 26),
+                  icon: const Icon(Icons.close, size: 15),
                   onPressed: editor.closePanel,
                 ),
               ],
             ),
           ),
 
-          // Layer list
           Expanded(
             child: displayNodes.isEmpty
                 ? Center(
                     child: Text(
-                      'No layers yet. Add a Frame or Shape.',
+                      'Empty page',
                       style: FroogTheme.uiText(
-                        size: 11.5,
+                        size: 11,
                         color: FroogTheme.textMuted,
                       ),
                     ),
@@ -134,11 +132,11 @@ class LayersSheet extends StatelessWidget {
                     itemBuilder: (ctx, i) {
                       final node = displayNodes[i];
                       final isSel = editor.selectedNode?.id == node.id;
-                      final indent = node.parentFrameId != null ? 16.0 : 0.0;
+                      final indent = node.parentFrameId != null ? 14.0 : 0.0;
 
                       return Container(
                         key: ValueKey(node.id),
-                        height: 36,
+                        height: 34,
                         decoration: BoxDecoration(
                           color: isSel ? FroogTheme.accentSoft : Colors.transparent,
                           border: const Border(
@@ -156,7 +154,7 @@ class LayersSheet extends StatelessWidget {
                               children: [
                                 Icon(
                                   _nodeIcon(node.type),
-                                  size: 14,
+                                  size: 13.5,
                                   color: isSel
                                       ? FroogTheme.accent
                                       : FroogTheme.textMuted,
@@ -171,7 +169,7 @@ class LayersSheet extends StatelessWidget {
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
                                       style: FroogTheme.uiText(
-                                        size: 11.5,
+                                        size: 11,
                                         color: node.visible
                                             ? (isSel
                                                 ? FroogTheme.textPrimary
@@ -185,14 +183,14 @@ class LayersSheet extends StatelessWidget {
                                   visualDensity: VisualDensity.compact,
                                   padding: EdgeInsets.zero,
                                   constraints: const BoxConstraints(
-                                    minWidth: 26,
-                                    minHeight: 26,
+                                    minWidth: 24,
+                                    minHeight: 24,
                                   ),
                                   icon: Icon(
                                     node.locked
                                         ? Icons.lock_outline
                                         : Icons.lock_open_outlined,
-                                    size: 13.5,
+                                    size: 13,
                                     color: node.locked
                                         ? FroogTheme.warning
                                         : FroogTheme.textMuted,
@@ -207,17 +205,17 @@ class LayersSheet extends StatelessWidget {
                                   visualDensity: VisualDensity.compact,
                                   padding: EdgeInsets.zero,
                                   constraints: const BoxConstraints(
-                                    minWidth: 26,
-                                    minHeight: 26,
+                                    minWidth: 24,
+                                    minHeight: 24,
                                   ),
                                   icon: Icon(
                                     node.visible
                                         ? Icons.visibility_outlined
                                         : Icons.visibility_off_outlined,
-                                    size: 13.5,
+                                    size: 13,
                                     color: node.visible
                                         ? FroogTheme.textMuted
-                                        : FroogTheme.textMuted.withOpacity(0.45),
+                                        : FroogTheme.textMuted.withOpacity(0.4),
                                   ),
                                   onPressed: () => editor.updateNode(
                                     node.copyWith(visible: !node.visible),
@@ -228,10 +226,10 @@ class LayersSheet extends StatelessWidget {
                                 ReorderableDragStartListener(
                                   index: i,
                                   child: const Padding(
-                                    padding: EdgeInsets.symmetric(horizontal: 6),
+                                    padding: EdgeInsets.symmetric(horizontal: 5),
                                     child: Icon(
                                       Icons.drag_indicator,
-                                      size: 15,
+                                      size: 14,
                                       color: FroogTheme.textMuted,
                                     ),
                                   ),
@@ -245,59 +243,53 @@ class LayersSheet extends StatelessWidget {
                   ),
           ),
 
-          // Action bar for selected layer
           if (editor.selectedNode != null)
             Container(
               height: 34,
-              padding: const EdgeInsets.symmetric(horizontal: 10),
+              padding: const EdgeInsets.symmetric(horizontal: 6),
               decoration: const BoxDecoration(
                 border: Border(top: BorderSide(color: FroogTheme.border, width: 1)),
               ),
               child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceAround,
                 children: [
-                  TextButton.icon(
-                    style: TextButton.styleFrom(
-                      visualDensity: VisualDensity.compact,
-                      padding: const EdgeInsets.symmetric(horizontal: 8),
-                    ),
-                    icon: const Icon(Icons.edit_outlined, size: 13),
-                    label: Text('Rename', style: FroogTheme.uiText(size: 10.5)),
-                    onPressed: () =>
-                        _showRenameDialog(context, editor, editor.selectedNode!),
+                  _miniAction(Icons.arrow_upward, 'Bring Forward', editor.bringForward),
+                  _miniAction(Icons.arrow_downward, 'Send Backward', editor.sendBackward),
+                  _miniAction(
+                    Icons.edit_outlined,
+                    'Rename',
+                    () => _showRenameDialog(context, editor, editor.selectedNode!),
                   ),
-                  TextButton.icon(
-                    style: TextButton.styleFrom(
-                      visualDensity: VisualDensity.compact,
-                      padding: const EdgeInsets.symmetric(horizontal: 8),
-                    ),
-                    icon: const Icon(Icons.copy_outlined, size: 13),
-                    label: Text('Duplicate', style: FroogTheme.uiText(size: 10.5)),
-                    onPressed: editor.duplicateSelected,
-                  ),
-                  const Spacer(),
-                  TextButton.icon(
-                    style: TextButton.styleFrom(
-                      visualDensity: VisualDensity.compact,
-                      padding: const EdgeInsets.symmetric(horizontal: 8),
-                    ),
-                    icon: const Icon(
-                      Icons.delete_outline,
-                      size: 13.5,
-                      color: FroogTheme.danger,
-                    ),
-                    label: Text(
-                      'Delete',
-                      style: FroogTheme.uiText(
-                        size: 10.5,
-                        color: FroogTheme.danger,
-                      ),
-                    ),
-                    onPressed: editor.deleteSelected,
+                  _miniAction(Icons.copy_outlined, 'Duplicate', editor.duplicateSelected),
+                  _miniAction(
+                    Icons.delete_outline,
+                    'Delete',
+                    editor.deleteSelected,
+                    color: FroogTheme.danger,
                   ),
                 ],
               ),
             ),
         ],
+      ),
+    );
+  }
+
+  Widget _miniAction(
+    IconData icon,
+    String tip,
+    VoidCallback onTap, {
+    Color color = FroogTheme.textSecondary,
+  }) {
+    return Tooltip(
+      message: tip,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(4),
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+          child: Icon(icon, size: 15, color: color),
+        ),
       ),
     );
   }

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
@@ -15,6 +16,9 @@ enum ActiveTool {
   rectangle,
   ellipse,
   line,
+  arrow,
+  polygon,
+  star,
   text,
 }
 
@@ -36,13 +40,16 @@ enum AlignmentAction {
 
 class EditorController extends ChangeNotifier {
   static const _uuid = Uuid();
-  static const int _maxHistory = 40;
+  static const int _maxHistory = 50;
 
   FroogProject? _project;
   int _activePageIndex = 0;
   String? _selectedNodeId;
   ActiveTool _activeTool = ActiveTool.select;
   OpenPanel _openPanel = OpenPanel.none;
+  bool _saving = false;
+  DateTime? _lastSavedAt;
+  Timer? _saveDebounce;
 
   // Camera transform
   Offset _pan = Offset.zero;
@@ -68,6 +75,8 @@ class EditorController extends ChangeNotifier {
   double get zoom => _zoom;
   bool get canUndo => _undoStack.isNotEmpty;
   bool get canRedo => _redoStack.isNotEmpty;
+  bool get isSaving => _saving;
+  DateTime? get lastSavedAt => _lastSavedAt;
 
   DesignPage? get activePage {
     final p = _project;
@@ -126,119 +135,18 @@ class EditorController extends ChangeNotifier {
     }
   }
 
-  // ---- Project & Pages ----
+  // ---- Project & Pages (NEW PROJECTS START 100% BLANK) ----
 
   Future<FroogProject> createNewProject(String name) async {
-    final defaultFrameId = _uuid.v4();
-    final headerId = _uuid.v4();
-    final titleId = _uuid.v4();
-    final cardId = _uuid.v4();
-    final btnId = _uuid.v4();
-    final btnLabelId = _uuid.v4();
-
-    final starterNodes = <DesignNode>[
-      DesignNode(
-        id: defaultFrameId,
-        name: 'iPhone 15 / 16',
-        type: NodeType.frame,
-        x: 0,
-        y: 0,
-        width: 393,
-        height: 852,
-        cornerRadius: const CornerRadius.all(40),
-        fill: const FillStyle(color: 0xFF141416),
-        stroke: const StrokeStyle(color: 0xFF3A3A3D, width: 1, enabled: true),
-        clipContent: true,
-      ),
-      DesignNode(
-        id: headerId,
-        name: 'Header Bar',
-        type: NodeType.rectangle,
-        parentFrameId: defaultFrameId,
-        x: 20,
-        y: 56,
-        width: 353,
-        height: 48,
-        cornerRadius: const CornerRadius.all(10),
-        fill: const FillStyle(color: 0xFF232327),
-      ),
-      DesignNode(
-        id: titleId,
-        name: 'Screen Title',
-        type: NodeType.text,
-        parentFrameId: defaultFrameId,
-        x: 36,
-        y: 68,
-        width: 240,
-        height: 28,
-        text: 'Welcome to Froog',
-        fontFamily: 'Poppins',
-        fontSize: 18,
-        fontWeight: 600,
-        fill: const FillStyle(color: 0xFFFFFFFF),
-      ),
-      DesignNode(
-        id: cardId,
-        name: 'Hero Card',
-        type: NodeType.rectangle,
-        parentFrameId: defaultFrameId,
-        x: 20,
-        y: 124,
-        width: 353,
-        height: 180,
-        cornerRadius: const CornerRadius.all(16),
-        fill: const FillStyle(
-          type: FillType.linearGradient,
-          color: 0xFF0D99FF,
-          gradientEndColor: 0xFF1E3A8A,
-          gradientAngleDeg: 135,
-        ),
-        shadow: const ShadowEffect(
-          enabled: true,
-          color: 0x550D99FF,
-          offsetY: 10,
-          blur: 24,
-        ),
-      ),
-      DesignNode(
-        id: btnId,
-        name: 'Primary Button',
-        type: NodeType.rectangle,
-        parentFrameId: defaultFrameId,
-        x: 20,
-        y: 332,
-        width: 353,
-        height: 48,
-        cornerRadius: const CornerRadius.all(10),
-        fill: const FillStyle(color: 0xFF0D99FF),
-      ),
-      DesignNode(
-        id: btnLabelId,
-        name: 'Button Label',
-        type: NodeType.text,
-        parentFrameId: defaultFrameId,
-        x: 136,
-        y: 345,
-        width: 120,
-        height: 24,
-        text: 'Get Started',
-        fontFamily: 'Poppins',
-        fontSize: 14,
-        fontWeight: 600,
-        textAlign: NodeTextAlign.center,
-        fill: const FillStyle(color: 0xFFFFFFFF),
-      ),
-    ];
-
     final project = FroogProject(
       id: _uuid.v4(),
-      name: name.trim().isEmpty ? 'Untitled Screen' : name.trim(),
+      name: name.trim().isEmpty ? 'Untitled' : name.trim(),
       updatedAt: DateTime.now(),
       pages: [
         DesignPage(
           id: _uuid.v4(),
-          name: 'Screen 1',
-          nodes: starterNodes,
+          name: 'Page 1',
+          nodes: const [],
         ),
       ],
     );
@@ -250,23 +158,34 @@ class EditorController extends ChangeNotifier {
   void openProject(FroogProject project) {
     _project = project;
     _activePageIndex = 0;
-    _selectedNodeId = project.pages.isNotEmpty && project.pages.first.nodes.isNotEmpty
-        ? project.pages.first.nodes.first.id
-        : null;
+    _selectedNodeId = null;
     _undoStack.clear();
     _redoStack.clear();
     _activeTool = ActiveTool.select;
     _openPanel = OpenPanel.none;
+    _lastSavedAt = project.updatedAt;
     _preloadMediaCaches();
     notifyListeners();
   }
 
+  void _scheduleAutoSave() {
+    _saveDebounce?.cancel();
+    _saveDebounce = Timer(const Duration(milliseconds: 350), () {
+      saveProject();
+    });
+  }
+
   Future<void> saveProject() async {
+    _saveDebounce?.cancel();
     final p = _project;
     if (p == null) return;
+    _saving = true;
     final updated = p.copyWith(updatedAt: DateTime.now());
     _project = updated;
     await ProjectStorageService.saveProject(updated);
+    _saving = false;
+    _lastSavedAt = updated.updatedAt;
+    notifyListeners();
   }
 
   void renameProject(String newName) {
@@ -282,7 +201,7 @@ class EditorController extends ChangeNotifier {
     if (p == null) return;
     final newPage = DesignPage(
       id: _uuid.v4(),
-      name: 'Screen ${p.pages.length + 1}',
+      name: 'Page ${p.pages.length + 1}',
       nodes: const [],
     );
     _project = p.copyWith(pages: [...p.pages, newPage]);
@@ -381,11 +300,11 @@ class EditorController extends ChangeNotifier {
       notifyListeners();
       return;
     }
-    final padX = 40.0;
-    final padY = 64.0;
+    const padX = 48.0;
+    const padY = 140.0;
     final zx = (viewport.width - padX) / math.max(1, frame.width);
     final zy = (viewport.height - padY) / math.max(1, frame.height);
-    _zoom = math.min(zx, zy).clamp(0.15, 2.0);
+    _zoom = math.min(zx, zy).clamp(0.2, 2.0);
     final centerCanvas = Offset(frame.x + frame.width / 2, frame.y + frame.height / 2);
     _pan = Offset(viewport.width / 2, viewport.height / 2) - centerCanvas * _zoom;
     notifyListeners();
@@ -409,7 +328,7 @@ class EditorController extends ChangeNotifier {
       width: preset.width,
       height: preset.height,
       cornerRadius: CornerRadius.all(preset.cornerRadius),
-      fill: const FillStyle(color: 0xFF1A1A1D),
+      fill: const FillStyle(color: 0xFF141416),
       stroke: const StrokeStyle(color: 0xFF3E3E42, width: 1, enabled: true),
       clipContent: true,
     );
@@ -435,13 +354,13 @@ class EditorController extends ChangeNotifier {
   void addNodeAtCenter(NodeType type, {String? customName}) {
     pushUndoSnapshot();
     final parent = selectedOrFirstFrame;
-    final cx = parent != null ? parent.x + parent.width / 2 : 120.0;
-    final cy = parent != null ? parent.y + parent.height / 2 : 200.0;
+    final cx = parent != null ? parent.x + parent.width / 2 : 0.0;
+    final cy = parent != null ? parent.y + parent.height / 2 : 0.0;
 
     final DesignNode node;
     switch (type) {
       case NodeType.frame:
-        addFrameFromPreset(DevicePresets.all[4]); // iPhone 15/16
+        addFrameFromPreset(DevicePresets.all[4]);
         return;
       case NodeType.rectangle:
         node = DesignNode(
@@ -449,9 +368,9 @@ class EditorController extends ChangeNotifier {
           name: customName ?? 'Rectangle',
           type: NodeType.rectangle,
           parentFrameId: parent?.id,
-          x: cx - 75,
+          x: cx - 70,
           y: cy - 45,
-          width: 150,
+          width: 140,
           height: 90,
           cornerRadius: const CornerRadius.all(8),
           fill: const FillStyle(color: 0xFF0D99FF),
@@ -470,18 +389,60 @@ class EditorController extends ChangeNotifier {
           fill: const FillStyle(color: 0xFF6366F1),
         );
         break;
+      case NodeType.polygon:
+        node = DesignNode(
+          id: _uuid.v4(),
+          name: customName ?? 'Polygon',
+          type: NodeType.polygon,
+          parentFrameId: parent?.id,
+          x: cx - 45,
+          y: cy - 45,
+          width: 90,
+          height: 90,
+          sides: 6,
+          fill: const FillStyle(color: 0xFF14AE5C),
+        );
+        break;
+      case NodeType.star:
+        node = DesignNode(
+          id: _uuid.v4(),
+          name: customName ?? 'Star',
+          type: NodeType.star,
+          parentFrameId: parent?.id,
+          x: cx - 45,
+          y: cy - 45,
+          width: 90,
+          height: 90,
+          sides: 5,
+          fill: const FillStyle(color: 0xFFFFCD29),
+        );
+        break;
       case NodeType.line:
         node = DesignNode(
           id: _uuid.v4(),
-          name: customName ?? 'Divider',
+          name: customName ?? 'Line',
           type: NodeType.line,
           parentFrameId: parent?.id,
           x: cx - 80,
           y: cy,
           width: 160,
-          height: 2,
-          fill: const FillStyle(color: 0xFF666666),
-          stroke: const StrokeStyle(color: 0xFF666666, width: 2, enabled: true),
+          height: 4,
+          fill: const FillStyle(color: 0xFFD4D4D8),
+          stroke: const StrokeStyle(color: 0xFFD4D4D8, width: 2, enabled: true),
+        );
+        break;
+      case NodeType.arrow:
+        node = DesignNode(
+          id: _uuid.v4(),
+          name: customName ?? 'Arrow',
+          type: NodeType.arrow,
+          parentFrameId: parent?.id,
+          x: cx - 75,
+          y: cy - 10,
+          width: 150,
+          height: 20,
+          fill: const FillStyle(color: 0xFFFFFFFF),
+          stroke: const StrokeStyle(color: 0xFFFFFFFF, width: 2.5, enabled: true),
         );
         break;
       case NodeType.text:
@@ -492,11 +453,11 @@ class EditorController extends ChangeNotifier {
           parentFrameId: parent?.id,
           x: cx - 70,
           y: cy - 16,
-          width: 140,
-          height: 32,
-          text: 'Heading Text',
+          width: 160,
+          height: 36,
+          text: 'Text',
           fontFamily: 'Poppins',
-          fontSize: 18,
+          fontSize: 20,
           fontWeight: 600,
           fill: const FillStyle(color: 0xFFFFFFFF),
         );
@@ -516,8 +477,8 @@ class EditorController extends ChangeNotifier {
   Future<void> addImageNode(String filePath) async {
     pushUndoSnapshot();
     final parent = selectedOrFirstFrame;
-    final cx = parent != null ? parent.x + parent.width / 2 : 120.0;
-    final cy = parent != null ? parent.y + parent.height / 2 : 200.0;
+    final cx = parent != null ? parent.x + parent.width / 2 : 0.0;
+    final cy = parent != null ? parent.y + parent.height / 2 : 0.0;
     final node = DesignNode(
       id: _uuid.v4(),
       name: 'Image',
@@ -541,8 +502,8 @@ class EditorController extends ChangeNotifier {
   Future<void> addIconNode(String iconName, String svgRaw) async {
     pushUndoSnapshot();
     final parent = selectedOrFirstFrame;
-    final cx = parent != null ? parent.x + parent.width / 2 : 120.0;
-    final cy = parent != null ? parent.y + parent.height / 2 : 200.0;
+    final cx = parent != null ? parent.x + parent.width / 2 : 0.0;
+    final cy = parent != null ? parent.y + parent.height / 2 : 0.0;
     final node = DesignNode(
       id: _uuid.v4(),
       name: iconName.split(':').last,
@@ -576,7 +537,7 @@ class EditorController extends ChangeNotifier {
       case 'appbar':
         added.add(DesignNode(
           id: _uuid.v4(),
-          name: 'AppBar Surface',
+          name: 'AppBar',
           type: NodeType.rectangle,
           parentFrameId: frame.id,
           x: frame.x,
@@ -604,7 +565,7 @@ class EditorController extends ChangeNotifier {
       case 'bottomnav':
         added.add(DesignNode(
           id: _uuid.v4(),
-          name: 'Bottom Nav Bar',
+          name: 'Bottom Nav',
           type: NodeType.rectangle,
           parentFrameId: frame.id,
           x: frame.x,
@@ -618,7 +579,7 @@ class EditorController extends ChangeNotifier {
       case 'card':
         added.add(DesignNode(
           id: _uuid.v4(),
-          name: 'UI Card',
+          name: 'Card',
           type: NodeType.rectangle,
           parentFrameId: frame.id,
           x: frame.x + 20,
@@ -634,7 +595,7 @@ class EditorController extends ChangeNotifier {
       case 'button':
         added.add(DesignNode(
           id: _uuid.v4(),
-          name: 'CTA Button',
+          name: 'Button',
           type: NodeType.rectangle,
           parentFrameId: frame.id,
           x: frame.x + 20,
@@ -646,7 +607,7 @@ class EditorController extends ChangeNotifier {
         ));
         added.add(DesignNode(
           id: _uuid.v4(),
-          name: 'CTA Text',
+          name: 'Button Label',
           type: NodeType.text,
           parentFrameId: frame.id,
           x: frame.x + frame.width / 2 - 50,
@@ -663,7 +624,7 @@ class EditorController extends ChangeNotifier {
       case 'input':
         added.add(DesignNode(
           id: _uuid.v4(),
-          name: 'Text Field',
+          name: 'Input',
           type: NodeType.rectangle,
           parentFrameId: frame.id,
           x: frame.x + 20,
@@ -683,7 +644,7 @@ class EditorController extends ChangeNotifier {
           y: frame.y + 432,
           width: 180,
           height: 22,
-          text: 'Enter your email...',
+          text: 'Placeholder...',
           fontSize: 13,
           fontWeight: 400,
           fill: const FillStyle(color: 0xFF888891),
@@ -703,8 +664,30 @@ class EditorController extends ChangeNotifier {
     if (recordUndo) pushUndoSnapshot();
     final next = nodes.map((n) => n.id == updated.id ? updated : n).toList();
     _replaceNodes(next);
-    if (persist) saveProject();
+    if (persist) {
+      saveProject();
+    } else {
+      _scheduleAutoSave();
+    }
     notifyListeners();
+  }
+
+  /// Auto-attaches or detaches non-frame nodes when dragged across frame bounds.
+  void updateParentForSelected() {
+    final sel = selectedNode;
+    if (sel == null || sel.type == NodeType.frame) return;
+    final center = sel.rect.center;
+    String? newParentId;
+    for (int i = nodes.length - 1; i >= 0; i--) {
+      final n = nodes[i];
+      if (n.type == NodeType.frame && n.visible && n.rect.contains(center)) {
+        newParentId = n.id;
+        break;
+      }
+    }
+    if (newParentId != sel.parentFrameId) {
+      updateNode(sel.copyWith(parentFrameId: newParentId), persist: true);
+    }
   }
 
   void duplicateSelected() {
@@ -739,8 +722,55 @@ class EditorController extends ChangeNotifier {
     notifyListeners();
   }
 
+  void bringForward() {
+    final sel = selectedNode;
+    if (sel == null) return;
+    final idx = nodes.indexWhere((n) => n.id == sel.id);
+    if (idx < 0 || idx >= nodes.length - 1) return;
+    pushUndoSnapshot();
+    final next = List<DesignNode>.from(nodes);
+    final item = next.removeAt(idx);
+    next.insert(idx + 1, item);
+    _replaceNodes(next);
+    saveProject();
+    notifyListeners();
+  }
+
+  void sendBackward() {
+    final sel = selectedNode;
+    if (sel == null) return;
+    final idx = nodes.indexWhere((n) => n.id == sel.id);
+    if (idx <= 0) return;
+    pushUndoSnapshot();
+    final next = List<DesignNode>.from(nodes);
+    final item = next.removeAt(idx);
+    next.insert(idx - 1, item);
+    _replaceNodes(next);
+    saveProject();
+    notifyListeners();
+  }
+
+  void bringToFront() {
+    final sel = selectedNode;
+    if (sel == null) return;
+    pushUndoSnapshot();
+    final next = List<DesignNode>.from(nodes)..removeWhere((n) => n.id == sel.id)..add(sel);
+    _replaceNodes(next);
+    saveProject();
+    notifyListeners();
+  }
+
+  void sendToBack() {
+    final sel = selectedNode;
+    if (sel == null) return;
+    pushUndoSnapshot();
+    final next = [sel, ...nodes.where((n) => n.id != sel.id)];
+    _replaceNodes(next);
+    saveProject();
+    notifyListeners();
+  }
+
   void reorderLayers(int oldIndexDisplay, int newIndexDisplay) {
-    // Layers sheet shows top-most (highest z-index) at index 0.
     pushUndoSnapshot();
     final list = List<DesignNode>.from(nodes.reversed);
     if (newIndexDisplay > oldIndexDisplay) newIndexDisplay -= 1;
@@ -810,6 +840,7 @@ class EditorController extends ChangeNotifier {
       return n;
     }).toList();
     _replaceNodes(next);
+    _scheduleAutoSave();
     notifyListeners();
   }
 

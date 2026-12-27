@@ -18,7 +18,7 @@ class InspectorSheet extends StatefulWidget {
 }
 
 class _InspectorSheetState extends State<InspectorSheet> {
-  int _tab = 0; // 0 = Design, 1 = Style, 2 = Effects
+  int _tab = 0;
 
   @override
   Widget build(BuildContext context) {
@@ -27,16 +27,12 @@ class _InspectorSheetState extends State<InspectorSheet> {
     final node = editor.selectedNode;
 
     return Container(
-      height: 320,
-      decoration: const BoxDecoration(
-        color: FroogTheme.surface,
-        border: Border(top: BorderSide(color: FroogTheme.border, width: 1)),
-      ),
+      height: 310,
+      color: FroogTheme.surface.withOpacity(0.96),
       child: Column(
         children: [
-          // Header + Tabs
           Container(
-            height: 38,
+            height: 36,
             padding: const EdgeInsets.symmetric(horizontal: 10),
             decoration: const BoxDecoration(
               border: Border(
@@ -48,7 +44,7 @@ class _InspectorSheetState extends State<InspectorSheet> {
                 if (node == null)
                   Text(
                     'Canvas',
-                    style: FroogTheme.uiText(size: 12, weight: FontWeight.w600),
+                    style: FroogTheme.uiText(size: 11.5, weight: FontWeight.w600),
                   )
                 else ...[
                   _tabButton('Design', 0),
@@ -57,21 +53,23 @@ class _InspectorSheetState extends State<InspectorSheet> {
                 ],
                 const Spacer(),
                 if (node != null)
-                  Text(
-                    node.name,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: FroogTheme.uiText(
-                      size: 10.5,
-                      color: FroogTheme.textMuted,
+                  Flexible(
+                    child: Text(
+                      node.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: FroogTheme.uiText(
+                        size: 10,
+                        color: FroogTheme.textMuted,
+                      ),
                     ),
                   ),
                 const SizedBox(width: 4),
                 IconButton(
                   visualDensity: VisualDensity.compact,
                   padding: EdgeInsets.zero,
-                  constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
-                  icon: const Icon(Icons.close, size: 16),
+                  constraints: const BoxConstraints(minWidth: 26, minHeight: 26),
+                  icon: const Icon(Icons.close, size: 15),
                   onPressed: editor.closePanel,
                 ),
               ],
@@ -95,12 +93,12 @@ class _InspectorSheetState extends State<InspectorSheet> {
   Widget _tabButton(String label, int index) {
     final isSel = _tab == index;
     return Padding(
-      padding: const EdgeInsets.only(right: 6),
+      padding: const EdgeInsets.only(right: 4),
       child: InkWell(
         borderRadius: BorderRadius.circular(4),
         onTap: () => setState(() => _tab = index),
         child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
           decoration: BoxDecoration(
             color: isSel ? FroogTheme.accentSoft : Colors.transparent,
             borderRadius: BorderRadius.circular(4),
@@ -108,7 +106,7 @@ class _InspectorSheetState extends State<InspectorSheet> {
           child: Text(
             label,
             style: FroogTheme.uiText(
-              size: 11.5,
+              size: 11,
               weight: isSel ? FontWeight.w600 : FontWeight.w400,
               color: isSel ? FroogTheme.accent : FroogTheme.textSecondary,
             ),
@@ -188,17 +186,45 @@ class _InspectorSheetState extends State<InspectorSheet> {
       children: [
         if (node.parentFrameId != null)
           FroogSection(
-            title: 'Alignment',
+            title: 'Alignment & Order',
             children: [
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  _alignBtn(Icons.align_horizontal_left, AlignmentAction.left, editor),
-                  _alignBtn(Icons.align_horizontal_center, AlignmentAction.centerH, editor),
-                  _alignBtn(Icons.align_horizontal_right, AlignmentAction.right, editor),
-                  _alignBtn(Icons.align_vertical_top, AlignmentAction.top, editor),
-                  _alignBtn(Icons.align_vertical_center, AlignmentAction.centerV, editor),
-                  _alignBtn(Icons.align_vertical_bottom, AlignmentAction.bottom, editor),
+                  _toolTile(Icons.align_horizontal_left, () => editor.alignSelected(AlignmentAction.left)),
+                  _toolTile(Icons.align_horizontal_center, () => editor.alignSelected(AlignmentAction.centerH)),
+                  _toolTile(Icons.align_horizontal_right, () => editor.alignSelected(AlignmentAction.right)),
+                  _toolTile(Icons.align_vertical_top, () => editor.alignSelected(AlignmentAction.top)),
+                  _toolTile(Icons.align_vertical_center, () => editor.alignSelected(AlignmentAction.centerV)),
+                  _toolTile(Icons.align_vertical_bottom, () => editor.alignSelected(AlignmentAction.bottom)),
+                ],
+              ),
+              const SizedBox(height: 6),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  _toolTile(Icons.flip_to_front, editor.bringToFront),
+                  _toolTile(Icons.arrow_upward, editor.bringForward),
+                  _toolTile(Icons.arrow_downward, editor.sendBackward),
+                  _toolTile(Icons.flip_to_back, editor.sendToBack),
+                  _toolTile(
+                    Icons.flip,
+                    () => editor.updateNode(
+                      node.copyWith(flipH: !node.flipH),
+                      recordUndo: true,
+                      persist: true,
+                    ),
+                    active: node.flipH,
+                  ),
+                  _toolTile(
+                    Icons.swap_vert,
+                    () => editor.updateNode(
+                      node.copyWith(flipV: !node.flipV),
+                      recordUndo: true,
+                      persist: true,
+                    ),
+                    active: node.flipV,
+                  ),
                 ],
               ),
             ],
@@ -334,6 +360,23 @@ class _InspectorSheetState extends State<InspectorSheet> {
           ],
         ),
 
+        if (node.type == NodeType.polygon || node.type == NodeType.star)
+          FroogSection(
+            title: node.type == NodeType.star ? 'Star Points' : 'Polygon Sides',
+            children: [
+              FroogSlider(
+                label: 'Count',
+                value: node.sides.toDouble(),
+                min: 3,
+                max: 12,
+                formatter: (v) => '${v.round()}',
+                onChangeStart: editor.pushUndoSnapshot,
+                onChanged: (v) =>
+                    editor.updateNode(node.copyWith(sides: v.round())),
+              ),
+            ],
+          ),
+
         if (node.type == NodeType.rectangle ||
             node.type == NodeType.frame ||
             node.type == NodeType.image)
@@ -449,8 +492,7 @@ class _InspectorSheetState extends State<InspectorSheet> {
             ],
           ),
 
-        if (node.type == NodeType.text)
-          _buildTextSection(editor, node),
+        if (node.type == NodeType.text) _buildTextSection(editor, node),
 
         if (node.type == NodeType.image)
           FroogSection(
@@ -772,7 +814,9 @@ class _InspectorSheetState extends State<InspectorSheet> {
                     isGlow: isGlow,
                     enabled: true,
                     offsetX: isGlow ? 0 : node.shadow.offsetX,
-                    offsetY: isGlow ? 0 : (node.shadow.offsetY == 0 ? 6 : node.shadow.offsetY),
+                    offsetY: isGlow
+                        ? 0
+                        : (node.shadow.offsetY == 0 ? 6 : node.shadow.offsetY),
                   ),
                 ),
                 recordUndo: true,
@@ -868,23 +912,26 @@ class _InspectorSheetState extends State<InspectorSheet> {
     );
   }
 
-  Widget _alignBtn(
-    IconData icon,
-    AlignmentAction action,
-    EditorController editor,
-  ) {
+  Widget _toolTile(IconData icon, VoidCallback onTap, {bool active = false}) {
     return InkWell(
       borderRadius: BorderRadius.circular(4),
-      onTap: () => editor.alignSelected(action),
+      onTap: onTap,
       child: Container(
         width: 38,
         height: 28,
         decoration: BoxDecoration(
-          color: FroogTheme.surfaceElevated,
+          color: active ? FroogTheme.accentSoft : FroogTheme.surfaceElevated,
           borderRadius: BorderRadius.circular(4),
-          border: Border.all(color: FroogTheme.border, width: 0.7),
+          border: Border.all(
+            color: active ? FroogTheme.accent : FroogTheme.border,
+            width: 0.7,
+          ),
         ),
-        child: Icon(icon, size: 15, color: FroogTheme.textSecondary),
+        child: Icon(
+          icon,
+          size: 14.5,
+          color: active ? FroogTheme.accent : FroogTheme.textSecondary,
+        ),
       ),
     );
   }

@@ -6,6 +6,7 @@ import '../../state/editor_controller.dart';
 import '../../state/settings_controller.dart';
 import '../../theme/froog_theme.dart';
 
+/// True Figma UI3-style floating centered icon-only tool dock.
 class FroogBottomBar extends StatelessWidget {
   final VoidCallback onFitCanvas;
 
@@ -16,30 +17,31 @@ class FroogBottomBar extends StatelessWidget {
     final editor = context.watch<EditorController>();
     final settings = context.watch<SettingsController>().settings;
 
-    final children = <Widget>[];
+    final items = <Widget>[];
 
     if (settings.undoRedoBar == BarLocation.bottom) {
-      children.addAll([
-        _toolBtn(
+      items.addAll([
+        _dockBtn(
           icon: Icons.undo,
-          label: 'Undo',
+          tooltip: 'Undo',
           enabled: editor.canUndo,
           onTap: editor.undo,
         ),
-        _toolBtn(
+        _dockBtn(
           icon: Icons.redo,
-          label: 'Redo',
+          tooltip: 'Redo',
           enabled: editor.canRedo,
           onTap: editor.redo,
         ),
+        _divider(),
       ]);
     }
 
     if (settings.creationToolsBar == BarLocation.bottom) {
-      children.addAll([
-        _toolBtn(
+      items.addAll([
+        _dockBtn(
           icon: Icons.near_me_outlined,
-          label: 'Select',
+          tooltip: 'Move / Select',
           active: editor.activeTool == ActiveTool.select &&
               editor.openPanel == OpenPanel.none,
           onTap: () {
@@ -47,126 +49,215 @@ class FroogBottomBar extends StatelessWidget {
             editor.closePanel();
           },
         ),
-        _toolBtn(
+        _dockBtn(
           icon: Icons.crop_free,
-          label: 'Frame',
+          tooltip: 'Frame & Assets',
           active: editor.openPanel == OpenPanel.assets,
           onTap: () => editor.togglePanel(OpenPanel.assets),
         ),
-        _toolBtn(
-          icon: Icons.crop_square,
-          label: 'Rect',
-          onTap: () => editor.addNodeAtCenter(NodeType.rectangle),
-        ),
-        _toolBtn(
-          icon: Icons.circle_outlined,
-          label: 'Circle',
-          onTap: () => editor.addNodeAtCenter(NodeType.ellipse),
-        ),
-        _toolBtn(
-          icon: Icons.text_fields,
-          label: 'Text',
+        _shapeMenuBtn(context, editor),
+        _dockBtn(
+          icon: Icons.title,
+          tooltip: 'Text',
           onTap: () => editor.addNodeAtCenter(NodeType.text),
-        ),
-        _toolBtn(
-          icon: Icons.horizontal_rule,
-          label: 'Line',
-          onTap: () => editor.addNodeAtCenter(NodeType.line),
         ),
       ]);
     }
 
     if (settings.zoomBar == BarLocation.bottom) {
-      children.add(
-        _toolBtn(
+      items.addAll([
+        _divider(),
+        _dockBtn(
           icon: Icons.fit_screen,
-          label: '${(editor.zoom * 100).round()}%',
+          tooltip: 'Fit Canvas',
           onTap: onFitCanvas,
         ),
-      );
+      ]);
     }
 
     if (settings.layersInspectBar == BarLocation.bottom) {
-      children.addAll([
-        _toolBtn(
+      if (items.isNotEmpty) items.add(_divider());
+      items.addAll([
+        _dockBtn(
           icon: Icons.layers_outlined,
-          label: 'Layers',
+          tooltip: 'Layers',
           active: editor.openPanel == OpenPanel.layers,
           onTap: () => editor.togglePanel(OpenPanel.layers),
         ),
-        _toolBtn(
+        _dockBtn(
           icon: Icons.tune,
-          label: 'Style',
+          tooltip: 'Properties',
           active: editor.openPanel == OpenPanel.inspector,
           onTap: () => editor.togglePanel(OpenPanel.inspector),
         ),
       ]);
     }
 
-    if (children.isEmpty) {
-      children.add(
-        _toolBtn(
-          icon: Icons.crop_free,
-          label: 'Assets',
+    if (items.isEmpty) {
+      items.add(
+        _dockBtn(
+          icon: Icons.add,
+          tooltip: 'Add',
           active: editor.openPanel == OpenPanel.assets,
           onTap: () => editor.togglePanel(OpenPanel.assets),
         ),
       );
     }
 
-    return Container(
-      height: FroogTheme.bottomBarHeight,
-      decoration: const BoxDecoration(
-        color: FroogTheme.surface,
-        border: Border(
-          top: BorderSide(color: FroogTheme.border, width: 1),
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: Center(
+        child: Container(
+          height: 44,
+          padding: const EdgeInsets.symmetric(horizontal: 6),
+          decoration: BoxDecoration(
+            color: FroogTheme.surface.withOpacity(0.95),
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: FroogTheme.border, width: 1),
+            boxShadow: const [
+              BoxShadow(
+                color: Color(0x80000000),
+                blurRadius: 18,
+                offset: Offset(0, 6),
+              ),
+            ],
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: items,
+          ),
         ),
-      ),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-        children: children,
       ),
     );
   }
 
-  Widget _toolBtn({
+  Widget _divider() => Container(
+        width: 1,
+        height: 20,
+        margin: const EdgeInsets.symmetric(horizontal: 4),
+        color: FroogTheme.border,
+      );
+
+  Widget _shapeMenuBtn(BuildContext context, EditorController editor) {
+    return Tooltip(
+      message: 'Shapes',
+      child: PopupMenuButton<NodeType>(
+        tooltip: '',
+        color: FroogTheme.surface,
+        elevation: 8,
+        offset: const Offset(0, -230),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(8),
+          side: const BorderSide(color: FroogTheme.border, width: 1),
+        ),
+        onSelected: (type) => editor.addNodeAtCenter(type),
+        itemBuilder: (_) => const [
+          PopupMenuItem(
+            height: 36,
+            value: NodeType.rectangle,
+            child: Row(
+              children: [
+                Icon(Icons.crop_square, size: 16, color: FroogTheme.textSecondary),
+                SizedBox(width: 10),
+                Text('Rectangle', style: TextStyle(fontSize: 12)),
+              ],
+            ),
+          ),
+          PopupMenuItem(
+            height: 36,
+            value: NodeType.ellipse,
+            child: Row(
+              children: [
+                Icon(Icons.circle_outlined, size: 16, color: FroogTheme.textSecondary),
+                SizedBox(width: 10),
+                Text('Ellipse', style: TextStyle(fontSize: 12)),
+              ],
+            ),
+          ),
+          PopupMenuItem(
+            height: 36,
+            value: NodeType.polygon,
+            child: Row(
+              children: [
+                Icon(Icons.hexagon_outlined, size: 16, color: FroogTheme.textSecondary),
+                SizedBox(width: 10),
+                Text('Polygon', style: TextStyle(fontSize: 12)),
+              ],
+            ),
+          ),
+          PopupMenuItem(
+            height: 36,
+            value: NodeType.star,
+            child: Row(
+              children: [
+                Icon(Icons.star_outline, size: 16, color: FroogTheme.textSecondary),
+                SizedBox(width: 10),
+                Text('Star', style: TextStyle(fontSize: 12)),
+              ],
+            ),
+          ),
+          PopupMenuItem(
+            height: 36,
+            value: NodeType.line,
+            child: Row(
+              children: [
+                Icon(Icons.horizontal_rule, size: 16, color: FroogTheme.textSecondary),
+                SizedBox(width: 10),
+                Text('Line', style: TextStyle(fontSize: 12)),
+              ],
+            ),
+          ),
+          PopupMenuItem(
+            height: 36,
+            value: NodeType.arrow,
+            child: Row(
+              children: [
+                Icon(Icons.arrow_right_alt, size: 16, color: FroogTheme.textSecondary),
+                SizedBox(width: 10),
+                Text('Arrow', style: TextStyle(fontSize: 12)),
+              ],
+            ),
+          ),
+        ],
+        child: const SizedBox(
+          width: 36,
+          height: 34,
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(Icons.crop_square, size: 17, color: FroogTheme.textSecondary),
+              Icon(Icons.arrow_drop_up, size: 11, color: FroogTheme.textMuted),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _dockBtn({
     required IconData icon,
-    required String label,
+    required String tooltip,
     required VoidCallback onTap,
     bool active = false,
     bool enabled = true,
   }) {
     final color = !enabled
-        ? FroogTheme.textMuted.withOpacity(0.4)
-        : (active ? FroogTheme.accent : FroogTheme.textSecondary);
-    return Expanded(
+        ? FroogTheme.textMuted.withOpacity(0.35)
+        : (active ? FroogTheme.textPrimary : FroogTheme.textSecondary);
+    return Tooltip(
+      message: tooltip,
       child: InkWell(
+        borderRadius: BorderRadius.circular(8),
         onTap: enabled ? onTap : null,
         child: Container(
+          width: 36,
+          height: 34,
+          margin: const EdgeInsets.symmetric(horizontal: 1),
           decoration: BoxDecoration(
-            color: active ? FroogTheme.accentSoft : Colors.transparent,
-            border: active
-                ? const Border(
-                    top: BorderSide(color: FroogTheme.accent, width: 2),
-                  )
-                : null,
+            color: active ? FroogTheme.accent : Colors.transparent,
+            borderRadius: BorderRadius.circular(8),
           ),
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Icon(icon, size: 18, color: color),
-              const SizedBox(height: 2),
-              Text(
-                label,
-                maxLines: 1,
-                style: FroogTheme.uiText(
-                  size: 9.0,
-                  weight: active ? FontWeight.w600 : FontWeight.w400,
-                  color: color,
-                ),
-              ),
-            ],
-          ),
+          child: Icon(icon, size: 18, color: color),
         ),
       ),
     );

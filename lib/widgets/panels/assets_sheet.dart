@@ -104,10 +104,7 @@ class _AssetsSheetState extends State<AssetsSheet> {
 
     return Container(
       height: 310,
-      decoration: const BoxDecoration(
-        color: FroogTheme.surface,
-        border: Border(top: BorderSide(color: FroogTheme.border, width: 1)),
-      ),
+      color: FroogTheme.surface.withOpacity(0.96),
       child: Column(
         children: [
           // Top subpage tabs

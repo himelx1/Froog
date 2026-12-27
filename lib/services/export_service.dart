@@ -105,6 +105,8 @@ class ExportService {
       switch (node.type) {
         case NodeType.rectangle:
         case NodeType.frame:
+        case NodeType.polygon:
+        case NodeType.star:
           sb.writeln(
             '  <rect x="${lx.toStringAsFixed(1)}" y="${ly.toStringAsFixed(1)}" width="${node.width.toStringAsFixed(1)}" height="${node.height.toStringAsFixed(1)}" rx="${node.cornerRadius.topLeft.toStringAsFixed(1)}" fill="${node.fill.enabled ? fillHex : 'none'}" fill-opacity="$fillOp"$strokeAttr />',
           );
@@ -117,8 +119,9 @@ class ExportService {
           );
           break;
         case NodeType.line:
+        case NodeType.arrow:
           sb.writeln(
-            '  <line x1="${lx.toStringAsFixed(1)}" y1="${ly.toStringAsFixed(1)}" x2="${(lx + node.width).toStringAsFixed(1)}" y2="${(ly + node.height).toStringAsFixed(1)}" stroke="${_hexRgb(node.stroke.enabled ? node.stroke.color : node.fill.color)}" stroke-width="${math.max(1.0, node.stroke.width).toStringAsFixed(1)}" />',
+            '  <line x1="${lx.toStringAsFixed(1)}" y1="${(ly + node.height / 2).toStringAsFixed(1)}" x2="${(lx + node.width).toStringAsFixed(1)}" y2="${(ly + node.height / 2).toStringAsFixed(1)}" stroke="${_hexRgb(node.stroke.enabled ? node.stroke.color : node.fill.color)}" stroke-width="${math.max(1.0, node.stroke.width).toStringAsFixed(1)}" />',
           );
           break;
         case NodeType.text:

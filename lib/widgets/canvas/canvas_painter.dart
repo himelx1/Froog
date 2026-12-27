@@ -47,14 +47,14 @@ class FroogCanvasPainter extends CustomPainter {
     canvas.scale(zoom, zoom);
 
     // 2. Subtle dot grid in canvas space
-    if (showGrid && zoom >= 0.45) {
-      final step = math.max(8.0, gridSize * (zoom < 0.7 ? 2.0 : 1.0));
+    if (showGrid && zoom >= 0.4) {
+      final step = math.max(12.0, gridSize * (zoom < 0.7 ? 2.0 : 1.0));
       final topLeft = -pan / zoom;
       final bottomRight = Offset(size.width, size.height) / zoom - pan / zoom;
       final startX = (topLeft.dx / step).floor() * step;
       final startY = (topLeft.dy / step).floor() * step;
       final dotPaint = Paint()
-        ..color = Colors.white.withOpacity(0.06)
+        ..color = Colors.white.withOpacity(0.055)
         ..style = PaintingStyle.fill;
       for (double x = startX; x <= bottomRight.dx; x += step) {
         for (double y = startY; y <= bottomRight.dy; y += step) {
@@ -63,7 +63,7 @@ class FroogCanvasPainter extends CustomPainter {
       }
     }
 
-    // 3. Render frames & their clipped children, plus loose top-level nodes
+    // 3. Render frames & their clipped children
     final frames = nodes.where((n) => n.type == NodeType.frame && n.visible);
     for (final frame in frames) {
       drawNodeStandalone(
@@ -72,11 +72,8 @@ class FroogCanvasPainter extends CustomPainter {
         imageCache: imageCache,
         svgCache: svgCache,
       );
-
-      // Frame label above frame
       _drawFrameLabel(canvas, frame, frame.id == selectedNodeId);
 
-      // Clip children inside frame if enabled
       final children = nodes.where(
         (n) => n.parentFrameId == frame.id && n.visible && n.type != NodeType.frame,
       );
@@ -100,7 +97,7 @@ class FroogCanvasPainter extends CustomPainter {
       }
     }
 
-    // Top-level non-frame nodes (orphans)
+    // Top-level non-frame nodes
     final loose = nodes.where(
       (n) => n.type != NodeType.frame && n.parentFrameId == null && n.visible,
     );
@@ -133,7 +130,7 @@ class FroogCanvasPainter extends CustomPainter {
       );
     }
 
-    // 5. Selection outline + resize/rotate handles
+    // 5. Selection box + crisp resize handles
     if (selectedNodeId != null) {
       DesignNode? sel;
       for (final n in nodes) {
@@ -153,7 +150,7 @@ class FroogCanvasPainter extends CustomPainter {
   void _drawFrameLabel(Canvas canvas, DesignNode frame, bool isSelected) {
     final tp = TextPainter(
       text: TextSpan(
-        text: '${frame.name}  ·  ${frame.width.toInt()}×${frame.height.toInt()}',
+        text: '${frame.name}  ${frame.width.toInt()}×${frame.height.toInt()}',
         style: TextStyle(
           color: isSelected ? FroogTheme.accent : FroogTheme.frameLabel,
           fontSize: 11.0 / zoom.clamp(0.45, 2.0),
@@ -170,7 +167,7 @@ class FroogCanvasPainter extends CustomPainter {
 
   void _drawSafeAreaGuides(Canvas canvas, DesignNode frame) {
     final guidePaint = Paint()
-      ..color = FroogTheme.accent.withOpacity(0.18)
+      ..color = FroogTheme.accent.withOpacity(0.14)
       ..strokeWidth = 1.0 / zoom;
     canvas.drawLine(
       Offset(frame.x, frame.y + 44),
@@ -199,15 +196,14 @@ class FroogCanvasPainter extends CustomPainter {
     canvas.drawRect(node.rect, borderPaint);
 
     if (!node.locked) {
-      final handleSize = 8.0 * invZoom;
+      final handleSize = 7.5 * invZoom;
       final fillPaint = Paint()..color = FroogTheme.textPrimary;
-      final corners = [
+      for (final c in [
         node.rect.topLeft,
         node.rect.topRight,
         node.rect.bottomRight,
         node.rect.bottomLeft,
-      ];
-      for (final c in corners) {
+      ]) {
         final r = Rect.fromCenter(center: c, width: handleSize, height: handleSize);
         canvas.drawRect(r, fillPaint);
         canvas.drawRect(r, borderPaint);
@@ -220,7 +216,7 @@ class FroogCanvasPainter extends CustomPainter {
           text: dimText,
           style: TextStyle(
             color: Colors.white,
-            fontSize: 10.0 * invZoom,
+            fontSize: 9.5 * invZoom,
             fontWeight: FontWeight.w500,
           ),
         ),
@@ -244,7 +240,6 @@ class FroogCanvasPainter extends CustomPainter {
     canvas.restore();
   }
 
-  /// Shared standalone renderer reused by PNG ExportService for exact WYSIWYG.
   static void drawNodeStandalone({
     required Canvas canvas,
     required DesignNode node,
@@ -257,6 +252,7 @@ class FroogCanvasPainter extends CustomPainter {
     canvas.save();
     canvas.translate(center.dx, center.dy);
     canvas.rotate(node.rotation * math.pi / 180.0);
+    canvas.scale(node.flipH ? -1.0 : 1.0, node.flipV ? -1.0 : 1.0);
     canvas.translate(-center.dx, -center.dy);
 
     final needsLayer = node.opacity < 0.999 || node.layerBlur > 0.1;
@@ -275,7 +271,7 @@ class FroogCanvasPainter extends CustomPainter {
     final rrect = node.cornerRadius.toRRect(rect);
 
     // Shadow / Glow
-    if (node.shadow.enabled && node.type != NodeType.line) {
+    if (node.shadow.enabled && node.type != NodeType.line && node.type != NodeType.arrow) {
       final shadowPaint = Paint()
         ..color = Color(node.shadow.color)
         ..maskFilter = MaskFilter.blur(BlurStyle.normal, node.shadow.blur / 2);
@@ -286,6 +282,10 @@ class FroogCanvasPainter extends CustomPainter {
       );
       if (node.type == NodeType.ellipse) {
         canvas.drawOval(shifted, shadowPaint);
+      } else if (node.type == NodeType.polygon) {
+        canvas.drawPath(_polygonPath(shifted, node.sides), shadowPaint);
+      } else if (node.type == NodeType.star) {
+        canvas.drawPath(_starPath(shifted, node.sides), shadowPaint);
       } else {
         canvas.drawRRect(node.cornerRadius.toRRect(shifted), shadowPaint);
       }
@@ -313,6 +313,18 @@ class FroogCanvasPainter extends CustomPainter {
         }
         break;
 
+      case NodeType.polygon:
+        final poly = _polygonPath(rect, node.sides);
+        if (node.fill.enabled) canvas.drawPath(poly, fillPaint);
+        if (node.stroke.enabled) _drawStroke(canvas, customPath: poly, stroke: node.stroke);
+        break;
+
+      case NodeType.star:
+        final star = _starPath(rect, node.sides);
+        if (node.fill.enabled) canvas.drawPath(star, fillPaint);
+        if (node.stroke.enabled) _drawStroke(canvas, customPath: star, stroke: node.stroke);
+        break;
+
       case NodeType.line:
         final linePaint = Paint()
           ..color = Color(node.stroke.enabled ? node.stroke.color : node.fill.color)
@@ -323,6 +335,24 @@ class FroogCanvasPainter extends CustomPainter {
           Offset(rect.right, rect.center.dy),
           linePaint,
         );
+        break;
+
+      case NodeType.arrow:
+        final arrowColor = Color(node.stroke.enabled ? node.stroke.color : node.fill.color);
+        final sw = math.max(1.5, node.stroke.width);
+        final linePaint = Paint()
+          ..color = arrowColor
+          ..strokeWidth = sw
+          ..strokeCap = StrokeCap.round;
+        final headSize = math.max(8.0, sw * 3.5);
+        final yMid = rect.center.dy;
+        canvas.drawLine(Offset(rect.left, yMid), Offset(rect.right - headSize * 0.4, yMid), linePaint);
+        final head = Path()
+          ..moveTo(rect.right, yMid)
+          ..lineTo(rect.right - headSize, yMid - headSize * 0.65)
+          ..lineTo(rect.right - headSize, yMid + headSize * 0.65)
+          ..close();
+        canvas.drawPath(head, Paint()..color = arrowColor);
         break;
 
       case NodeType.text:
@@ -417,6 +447,51 @@ class FroogCanvasPainter extends CustomPainter {
     canvas.restore();
   }
 
+  static Path _polygonPath(Rect rect, int sides) {
+    final n = sides.clamp(3, 12);
+    final path = Path();
+    final rx = rect.width / 2;
+    final ry = rect.height / 2;
+    final cx = rect.center.dx;
+    final cy = rect.center.dy;
+    for (int i = 0; i < n; i++) {
+      final angle = -math.pi / 2 + (2 * math.pi * i) / n;
+      final pt = Offset(cx + math.cos(angle) * rx, cy + math.sin(angle) * ry);
+      if (i == 0) {
+        path.moveTo(pt.dx, pt.dy);
+      } else {
+        path.lineTo(pt.dx, pt.dy);
+      }
+    }
+    path.close();
+    return path;
+  }
+
+  static Path _starPath(Rect rect, int points) {
+    final n = points.clamp(3, 12);
+    final path = Path();
+    final rx = rect.width / 2;
+    final ry = rect.height / 2;
+    final innerRatio = 0.45;
+    final cx = rect.center.dx;
+    final cy = rect.center.dy;
+    for (int i = 0; i < n * 2; i++) {
+      final angle = -math.pi / 2 + (math.pi * i) / n;
+      final scale = i.isEven ? 1.0 : innerRatio;
+      final pt = Offset(
+        cx + math.cos(angle) * rx * scale,
+        cy + math.sin(angle) * ry * scale,
+      );
+      if (i == 0) {
+        path.moveTo(pt.dx, pt.dy);
+      } else {
+        path.lineTo(pt.dx, pt.dy);
+      }
+    }
+    path.close();
+    return path;
+  }
+
   static Paint _buildFillPaint(DesignNode node, Rect rect) {
     final p = Paint()..style = PaintingStyle.fill;
     if (node.fill.type == FillType.solid) {
@@ -444,6 +519,7 @@ class FroogCanvasPainter extends CustomPainter {
     Canvas canvas, {
     RRect? rrect,
     Rect? ovalRect,
+    Path? customPath,
     required StrokeStyle stroke,
   }) {
     final paint = Paint()
@@ -452,7 +528,9 @@ class FroogCanvasPainter extends CustomPainter {
       ..strokeWidth = stroke.width;
 
     if (stroke.styleType == StrokeStyleType.solid) {
-      if (rrect != null) {
+      if (customPath != null) {
+        canvas.drawPath(customPath, paint);
+      } else if (rrect != null) {
         canvas.drawRRect(rrect, paint);
       } else if (ovalRect != null) {
         canvas.drawOval(ovalRect, paint);
@@ -460,9 +538,10 @@ class FroogCanvasPainter extends CustomPainter {
       return;
     }
 
-    // Dashed stroke via path metrics
     final path = Path();
-    if (rrect != null) {
+    if (customPath != null) {
+      path.addPath(customPath, Offset.zero);
+    } else if (rrect != null) {
       path.addRRect(rrect);
     } else if (ovalRect != null) {
       path.addOval(ovalRect);
