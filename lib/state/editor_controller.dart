@@ -20,6 +20,7 @@ enum ActiveTool {
   arrow,
   polygon,
   star,
+  pen,
   text,
 }
 
@@ -63,6 +64,13 @@ class EditorController extends ChangeNotifier {
   double? snapGuideX;
   double? snapGuideY;
   bool showDistances = false;
+  bool showRulers = false;
+  bool eyedropperActive = false;
+  bool _undoBatchActive = false;
+
+  // Clipboard (copy/paste layers & copy/paste style)
+  List<DesignNode> _clipboardNodes = [];
+  DesignNode? _styleClipboard;
 
   // Undo/Redo snapshots
   final List<List<DesignNode>> _undoStack = [];
@@ -83,6 +91,9 @@ class EditorController extends ChangeNotifier {
   bool get isSaving => _saving;
   bool get multiSelectMode => _multiSelectMode;
   DateTime? get lastSavedAt => _lastSavedAt;
+  bool get hasClipboard => _clipboardNodes.isNotEmpty;
+  bool get hasStyleClipboard => _styleClipboard != null;
+  List<CanvasGuide> get activeGuides => activePage?.guides ?? const [];
 
   Set<String> get selectedNodeIds {
     final s = Set<String>.from(_multiSelectedIds);
@@ -323,6 +334,7 @@ class EditorController extends ChangeNotifier {
   // ---- History ----
 
   void pushUndoSnapshot() {
+    if (_undoBatchActive) return;
     final current = List<DesignNode>.from(nodes);
     _undoStack.add(current);
     if (_undoStack.length > _maxHistory) {
@@ -483,6 +495,9 @@ class EditorController extends ChangeNotifier {
           fill: const FillStyle(color: 0xFF14AE5C),
         );
         break;
+      case NodeType.path:
+        addSampleBezierIcon();
+        return;
       case NodeType.star:
         node = DesignNode(
           id: _uuid.v4(),
@@ -987,16 +1002,525 @@ class EditorController extends ChangeNotifier {
   void applyDevicePresetToSelectedFrame(DevicePreset preset) {
     final sel = selectedNode;
     if (sel == null || sel.type != NodeType.frame) return;
+    pushUndoSnapshot();
+    final updatedFrame = sel.copyWith(
+      name: preset.name,
+      width: preset.width,
+      height: preset.height,
+      cornerRadius: CornerRadius.all(preset.cornerRadius),
+    );
+    _replaceNodes(_applyConstraintsForFrameResize(sel, updatedFrame));
+    if (updatedFrame.autoLayoutDirection != AutoLayoutDirection.none) {
+      applyAutoLayout(updatedFrame.id, recordUndo: false);
+    }
+    _scheduleAutoSave();
+    notifyListeners();
+  }
+
+  List<DesignNode> _applyConstraintsForFrameResize(
+    DesignNode oldFrame,
+    DesignNode newFrame,
+  ) {
+    final dw = newFrame.width - oldFrame.width;
+    final dh = newFrame.height - oldFrame.height;
+    return nodes.map((n) {
+      if (n.id == newFrame.id) return newFrame;
+      if (n.parentFrameId != newFrame.id) return n;
+
+      double nx = n.x;
+      double ny = n.y;
+      double nw = n.width;
+      double nh = n.height;
+
+      final relX = n.x - oldFrame.x;
+      final relY = n.y - oldFrame.y;
+
+      switch (n.constraintH) {
+        case ConstraintH.left:
+          nx = newFrame.x + relX;
+          break;
+        case ConstraintH.right:
+          nx = newFrame.x + relX + dw;
+          break;
+        case ConstraintH.leftRight:
+          nx = newFrame.x + relX;
+          nw = math.max(4.0, n.width + dw);
+          break;
+        case ConstraintH.center:
+          nx = newFrame.x + relX + dw / 2;
+          break;
+        case ConstraintH.scale:
+          final sx = oldFrame.width > 0 ? newFrame.width / oldFrame.width : 1.0;
+          nx = newFrame.x + relX * sx;
+          nw = math.max(4.0, n.width * sx);
+          break;
+      }
+
+      switch (n.constraintV) {
+        case ConstraintV.top:
+          ny = newFrame.y + relY;
+          break;
+        case ConstraintV.bottom:
+          ny = newFrame.y + relY + dh;
+          break;
+        case ConstraintV.topBottom:
+          ny = newFrame.y + relY;
+          nh = math.max(4.0, n.height + dh);
+          break;
+        case ConstraintV.center:
+          ny = newFrame.y + relY + dh / 2;
+          break;
+        case ConstraintV.scale:
+          final sy =
+              oldFrame.height > 0 ? newFrame.height / oldFrame.height : 1.0;
+          ny = newFrame.y + relY * sy;
+          nh = math.max(4.0, n.height * sy);
+          break;
+      }
+
+      return n.copyWith(x: nx, y: ny, width: nw, height: nh);
+    }).toList();
+  }
+
+  // ===== v4 Coalesced Undo =====
+  void beginUndoBatch() {
+    if (!_undoBatchActive) {
+      pushUndoSnapshot();
+      _undoBatchActive = true;
+    }
+  }
+
+  void endUndoBatch() {
+    _undoBatchActive = false;
+  }
+
+  // ===== v4 Rulers, Guides & Eyedropper =====
+  void toggleRulers() {
+    showRulers = !showRulers;
+    notifyListeners();
+  }
+
+  void toggleEyedropper() {
+    eyedropperActive = !eyedropperActive;
+    notifyListeners();
+  }
+
+  void addGuide(bool isHorizontal, double position) {
+    final page = activePage;
+    if (page == null || _project == null) return;
+    final nextGuides = List<CanvasGuide>.from(page.guides)
+      ..add(CanvasGuide(
+        id: _uuid.v4(),
+        isHorizontal: isHorizontal,
+        position: position,
+      ));
+    final pages = List<DesignPage>.from(_project!.pages);
+    pages[_activePageIndex] = page.copyWith(guides: nextGuides);
+    _project = _project!.copyWith(pages: pages, updatedAt: DateTime.now());
+    _scheduleAutoSave();
+    notifyListeners();
+  }
+
+  void removeGuide(String id) {
+    final page = activePage;
+    if (page == null || _project == null) return;
+    final nextGuides = page.guides.where((g) => g.id != id).toList();
+    final pages = List<DesignPage>.from(_project!.pages);
+    pages[_activePageIndex] = page.copyWith(guides: nextGuides);
+    _project = _project!.copyWith(pages: pages, updatedAt: DateTime.now());
+    _scheduleAutoSave();
+    notifyListeners();
+  }
+
+  void clearGuides() {
+    final page = activePage;
+    if (page == null || _project == null) return;
+    final pages = List<DesignPage>.from(_project!.pages);
+    pages[_activePageIndex] = page.copyWith(guides: const []);
+    _project = _project!.copyWith(pages: pages, updatedAt: DateTime.now());
+    _scheduleAutoSave();
+    notifyListeners();
+  }
+
+  // ===== v4 Auto-Layout Engine =====
+  void applyAutoLayout(String frameId, {bool recordUndo = true}) {
+    DesignNode? frame;
+    try {
+      frame = nodes.firstWhere((n) => n.id == frameId && n.type == NodeType.frame);
+    } catch (_) {
+      return;
+    }
+    if (frame.autoLayoutDirection == AutoLayoutDirection.none) return;
+    final children = nodes.where((n) => n.parentFrameId == frameId).toList();
+    if (children.isEmpty) return;
+
+    if (recordUndo) pushUndoSnapshot();
+
+    final isRow = frame.autoLayoutDirection == AutoLayoutDirection.row;
+    final gap = frame.autoLayoutGap;
+    final padL = frame.autoLayoutPadLeft;
+    final padT = frame.autoLayoutPadTop;
+    final padR = frame.autoLayoutPadRight;
+    final padB = frame.autoLayoutPadBottom;
+    final innerW = math.max(10.0, frame.width - padL - padR);
+    final innerH = math.max(10.0, frame.height - padT - padB);
+
+    final totalMain = children.fold<double>(
+          0.0,
+          (sum, c) => sum + (isRow ? c.width : c.height),
+        ) +
+        gap * (children.length - 1);
+
+    final availMain = isRow ? innerW : innerH;
+    double cursor = (isRow ? frame.x + padL : frame.y + padT);
+    double dynamicGap = gap;
+
+    switch (frame.autoLayoutAlign) {
+      case AutoLayoutAlign.start:
+        break;
+      case AutoLayoutAlign.center:
+        cursor += (availMain - totalMain) / 2;
+        break;
+      case AutoLayoutAlign.end:
+        cursor += (availMain - totalMain);
+        break;
+      case AutoLayoutAlign.spaceBetween:
+        if (children.length > 1) {
+          final rawSum = children.fold<double>(
+            0.0,
+            (sum, c) => sum + (isRow ? c.width : c.height),
+          );
+          dynamicGap = math.max(0.0, (availMain - rawSum) / (children.length - 1));
+        }
+        break;
+    }
+
+    final updates = <String, DesignNode>{};
+    for (final c in children) {
+      double cx = c.x;
+      double cy = c.y;
+      if (isRow) {
+        cx = cursor;
+        switch (frame.autoLayoutCrossAlign) {
+          case AutoLayoutAlign.center:
+            cy = frame.y + padT + (innerH - c.height) / 2;
+            break;
+          case AutoLayoutAlign.end:
+            cy = frame.y + padT + innerH - c.height;
+            break;
+          case AutoLayoutAlign.start:
+          case AutoLayoutAlign.spaceBetween:
+            cy = frame.y + padT;
+            break;
+        }
+        cursor += c.width + dynamicGap;
+      } else {
+        cy = cursor;
+        switch (frame.autoLayoutCrossAlign) {
+          case AutoLayoutAlign.center:
+            cx = frame.x + padL + (innerW - c.width) / 2;
+            break;
+          case AutoLayoutAlign.end:
+            cx = frame.x + padL + innerW - c.width;
+            break;
+          case AutoLayoutAlign.start:
+          case AutoLayoutAlign.spaceBetween:
+            cx = frame.x + padL;
+            break;
+        }
+        cursor += c.height + dynamicGap;
+      }
+      updates[c.id] = c.copyWith(x: cx, y: cy);
+    }
+
+    _replaceNodes(nodes.map((n) => updates[n.id] ?? n).toList());
+    _scheduleAutoSave();
+    notifyListeners();
+  }
+
+  // ===== v4 Copy/Paste & Style Transfer =====
+  void copySelected() {
+    final ids = selectedNodeIds;
+    if (ids.isEmpty) return;
+    _clipboardNodes = nodes.where((n) => ids.contains(n.id)).toList();
+    notifyListeners();
+  }
+
+  void pasteClipboard() {
+    if (_clipboardNodes.isEmpty) return;
+    pushUndoSnapshot();
+    final idMap = <String, String>{};
+    for (final n in _clipboardNodes) {
+      idMap[n.id] = _uuid.v4();
+    }
+    final pasted = _clipboardNodes.map((n) {
+      final newParent =
+          n.parentFrameId != null ? (idMap[n.parentFrameId!] ?? n.parentFrameId) : null;
+      return n.copyWith(
+        id: idMap[n.id]!,
+        name: '${n.name} Copy',
+        parentFrameId: newParent,
+        x: n.x + 20,
+        y: n.y + 20,
+      );
+    }).toList();
+    final next = List<DesignNode>.from(nodes)..addAll(pasted);
+    _replaceNodes(next);
+    _selectedNodeId = pasted.first.id;
+    _multiSelectedIds
+      ..clear()
+      ..addAll(pasted.map((e) => e.id));
+    _scheduleAutoSave();
+    notifyListeners();
+  }
+
+  void copyStyleFromSelected() {
+    final sel = selectedNode;
+    if (sel == null) return;
+    _styleClipboard = sel;
+    notifyListeners();
+  }
+
+  void pasteStyleToSelected() {
+    final style = _styleClipboard;
+    final ids = selectedNodeIds;
+    if (style == null || ids.isEmpty) return;
+    pushUndoSnapshot();
+    final next = nodes.map((n) {
+      if (!ids.contains(n.id)) return n;
+      return n.copyWith(
+        fill: style.fill,
+        stroke: style.stroke,
+        shadow: style.shadow,
+        opacity: style.opacity,
+        blendMode: style.blendMode,
+        cornerRadius: style.cornerRadius,
+        layerBlur: style.layerBlur,
+        backgroundBlur: style.backgroundBlur,
+      );
+    }).toList();
+    _replaceNodes(next);
+    _scheduleAutoSave();
+    notifyListeners();
+  }
+
+  // ===== v4 Masking =====
+  void toggleMaskForSelected() {
+    final sel = selectedNode;
+    if (sel == null) return;
+    updateNode(sel.copyWith(isMask: !sel.isMask), recordUndo: true, persist: true);
+  }
+
+  // ===== v4 Components & Instances =====
+  void createComponentFromSelected() {
+    final sel = selectedNode;
+    if (sel == null) return;
+    updateNode(
+      sel.copyWith(isMainComponent: true, mainComponentId: null),
+      recordUndo: true,
+      persist: true,
+    );
+  }
+
+  void placeComponentInstance(String mainComponentId) {
+    DesignNode? main;
+    try {
+      main = nodes.firstWhere((n) => n.id == mainComponentId);
+    } catch (_) {
+      return;
+    }
+    pushUndoSnapshot();
+    final inst = main.copyWith(
+      id: _uuid.v4(),
+      name: '${main.name} (Inst)',
+      isMainComponent: false,
+      mainComponentId: main.id,
+      x: main.x + 28,
+      y: main.y + 28,
+    );
+    _replaceNodes(List<DesignNode>.from(nodes)..add(inst));
+    _selectedNodeId = inst.id;
+    _scheduleAutoSave();
+    notifyListeners();
+  }
+
+  void syncComponentInstances(String mainComponentId) {
+    DesignNode? main;
+    try {
+      main = nodes.firstWhere((n) => n.id == mainComponentId);
+    } catch (_) {
+      return;
+    }
+    pushUndoSnapshot();
+    final next = nodes.map((n) {
+      if (n.mainComponentId != mainComponentId) return n;
+      return n.copyWith(
+        width: main!.width,
+        height: main.height,
+        fill: main.fill,
+        stroke: main.stroke,
+        shadow: main.shadow,
+        cornerRadius: main.cornerRadius,
+        opacity: main.opacity,
+        blendMode: main.blendMode,
+        fontFamily: main.fontFamily,
+        fontSize: main.fontSize,
+        fontWeight: main.fontWeight,
+        lineHeight: main.lineHeight,
+        letterSpacing: main.letterSpacing,
+      );
+    }).toList();
+    _replaceNodes(next);
+    _scheduleAutoSave();
+    notifyListeners();
+  }
+
+  // ===== v4 Text Style Tokens =====
+  void addTextStyleToken(String name) {
+    final sel = selectedNode;
+    if (sel == null || sel.type != NodeType.text || _project == null) return;
+    final token = TextStyleToken(
+      id: _uuid.v4(),
+      name: name.trim().isEmpty ? 'Style' : name.trim(),
+      fontFamily: sel.fontFamily,
+      fontSize: sel.fontSize,
+      fontWeight: sel.fontWeight,
+      lineHeight: sel.lineHeight,
+      letterSpacing: sel.letterSpacing,
+    );
+    final next = List<TextStyleToken>.from(_project!.textStyles)..add(token);
+    _project = _project!.copyWith(textStyles: next, updatedAt: DateTime.now());
+    _scheduleAutoSave();
+    notifyListeners();
+  }
+
+  void removeTextStyleToken(String id) {
+    if (_project == null) return;
+    final next = _project!.textStyles.where((t) => t.id != id).toList();
+    _project = _project!.copyWith(textStyles: next, updatedAt: DateTime.now());
+    _scheduleAutoSave();
+    notifyListeners();
+  }
+
+  void applyTextStyleToSelected(TextStyleToken token) {
+    final sel = selectedNode;
+    if (sel == null || sel.type != NodeType.text) return;
     updateNode(
       sel.copyWith(
-        name: preset.name,
-        width: preset.width,
-        height: preset.height,
-        cornerRadius: CornerRadius.all(preset.cornerRadius),
+        fontFamily: token.fontFamily,
+        fontSize: token.fontSize,
+        fontWeight: token.fontWeight,
+        lineHeight: token.lineHeight,
+        letterSpacing: token.letterSpacing,
       ),
       recordUndo: true,
       persist: true,
     );
+  }
+
+  // ===== v4 Vector Pen Path & Boolean Operations =====
+  void addPenPath(List<BezierPoint> points, {bool closed = true}) {
+    if (points.length < 2) return;
+    pushUndoSnapshot();
+    double minX = points.first.x, maxX = points.first.x;
+    double minY = points.first.y, maxY = points.first.y;
+    for (final pt in points) {
+      if (pt.x < minX) minX = pt.x;
+      if (pt.x > maxX) maxX = pt.x;
+      if (pt.y < minY) minY = pt.y;
+      if (pt.y > maxY) maxY = pt.y;
+    }
+    final w = math.max(24.0, maxX - minX);
+    final h = math.max(24.0, maxY - minY);
+    final normalized = points
+        .map((pt) => BezierPoint(
+              x: (pt.x - minX) / w,
+              y: (pt.y - minY) / h,
+              handleInX: (pt.handleInX - minX) / w,
+              handleInY: (pt.handleInY - minY) / h,
+              handleOutX: (pt.handleOutX - minX) / w,
+              handleOutY: (pt.handleOutY - minY) / h,
+            ))
+        .toList();
+    final node = DesignNode(
+      id: _uuid.v4(),
+      name: 'Vector Path',
+      type: NodeType.path,
+      x: minX,
+      y: minY,
+      width: w,
+      height: h,
+      pathPoints: normalized,
+      pathClosed: closed,
+      fill: FillStyle(color: 0xFF0D99FF, enabled: closed),
+      stroke: StrokeStyle(color: 0xFFFFFFFF, width: 2.0, enabled: !closed),
+    );
+    _replaceNodes(List<DesignNode>.from(nodes)..add(node));
+    _selectedNodeId = node.id;
+    _activeTool = ActiveTool.select;
+    _scheduleAutoSave();
+    notifyListeners();
+  }
+
+  void addSampleBezierIcon() {
+    final cx = (-_pan.dx) / _zoom;
+    final cy = (-_pan.dy) / _zoom;
+    final pts = <BezierPoint>[
+      BezierPoint(x: cx + 60, y: cy, handleInX: cx + 25, handleInY: cy, handleOutX: cx + 95, handleOutY: cy),
+      BezierPoint(x: cx + 120, y: cy + 55, handleInX: cx + 120, handleInY: cy + 20, handleOutX: cx + 120, handleOutY: cy + 90),
+      BezierPoint(x: cx + 60, y: cy + 115, handleInX: cx + 95, handleInY: cy + 100, handleOutX: cx + 25, handleOutY: cy + 100),
+      BezierPoint(x: cx, y: cy + 55, handleInX: cx, handleInY: cy + 90, handleOutX: cx, handleOutY: cy + 20),
+    ];
+    addPenPath(pts, closed: true);
+  }
+
+  void applyBooleanOp(BooleanOp op) {
+    final ids = selectedNodeIds;
+    if (ids.length < 2) return;
+    final selNodes = nodes.where((n) => ids.contains(n.id)).toList();
+    if (selNodes.length < 2) return;
+    pushUndoSnapshot();
+
+    final opLabel = op.name[0].toUpperCase() + op.name.substring(1);
+    double minX = selNodes.first.x, minY = selNodes.first.y;
+    double maxX = selNodes.first.x + selNodes.first.width;
+    double maxY = selNodes.first.y + selNodes.first.height;
+    for (final n in selNodes) {
+      minX = math.min(minX, n.x);
+      minY = math.min(minY, n.y);
+      maxX = math.max(maxX, n.x + n.width);
+      maxY = math.max(maxY, n.y + n.height);
+    }
+
+    final gid = _uuid.v4();
+    final updated = nodes.map((n) {
+      if (!ids.contains(n.id)) return n;
+      return n.copyWith(groupId: gid, booleanOp: op);
+    }).toList();
+
+    final marker = DesignNode(
+      id: _uuid.v4(),
+      name: '$opLabel Shape',
+      type: NodeType.rectangle,
+      parentFrameId: selNodes.first.parentFrameId,
+      groupId: gid,
+      booleanOp: op,
+      x: minX,
+      y: minY,
+      width: math.max(12.0, maxX - minX),
+      height: math.max(12.0, maxY - minY),
+      fill: selNodes.first.fill,
+      stroke: selNodes.first.stroke,
+      cornerRadius: selNodes.first.cornerRadius,
+    );
+    updated.add(marker);
+    _replaceNodes(updated);
+    _selectedNodeId = marker.id;
+    _multiSelectedIds
+      ..clear()
+      ..add(marker.id);
+    _scheduleAutoSave();
+    notifyListeners();
   }
 
   void moveFrameWithChildren(String frameId, double dx, double dy) {

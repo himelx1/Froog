@@ -28,6 +28,7 @@ class ExportService {
     required List<DesignNode> allNodes,
     required Map<String, ui.Image> imageCache,
     double pixelRatio = 2.0,
+    bool transparentBackground = false,
   }) async {
     final w = math.max(1, (frame.width * pixelRatio).round());
     final h = math.max(1, (frame.height * pixelRatio).round());
@@ -41,11 +42,13 @@ class ExportService {
         .where((n) => n.parentFrameId == frame.id && n.visible)
         .toList();
 
-    FroogCanvasPainter.drawNodeStandalone(
-      canvas: canvas,
-      node: frame,
-      imageCache: imageCache,
-    );
+    if (!transparentBackground) {
+      FroogCanvasPainter.drawNodeStandalone(
+        canvas: canvas,
+        node: frame,
+        imageCache: imageCache,
+      );
+    }
     if (frame.clipContent) {
       canvas.save();
       canvas.clipRRect(frame.cornerRadius.toRRect(frame.rect));
@@ -70,14 +73,36 @@ class ExportService {
 
     final dir = await getTemporaryDirectory();
     final safeName = frame.name.replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '_');
-    final file = File('${dir.path}/${safeName}_${pixelRatio.toInt()}x.png');
+    final suffix = transparentBackground ? '_alpha' : '';
+    final file = File('${dir.path}/${safeName}_${pixelRatio.toInt()}x$suffix.png');
     await file.writeAsBytes(byteData.buffer.asUint8List());
     return file;
+  }
+
+  static Future<List<File>> exportAllFramesPng({
+    required DesignPage page,
+    required Map<String, ui.Image> imageCache,
+    double pixelRatio = 2.0,
+    bool transparentBackground = false,
+  }) async {
+    final frames = page.nodes.where((n) => n.type == NodeType.frame).toList();
+    final files = <File>[];
+    for (final frame in frames) {
+      files.add(await exportFrameToPng(
+        frame: frame,
+        allNodes: page.nodes,
+        imageCache: imageCache,
+        pixelRatio: pixelRatio,
+        transparentBackground: transparentBackground,
+      ));
+    }
+    return files;
   }
 
   static Future<File> exportFrameToSvg({
     required DesignNode frame,
     required List<DesignNode> allNodes,
+    bool transparentBackground = false,
   }) async {
     final sb = StringBuffer();
     final children = allNodes
@@ -88,7 +113,7 @@ class ExportService {
       '<svg xmlns="http://www.w3.org/2000/svg" width="${frame.width.toStringAsFixed(1)}" height="${frame.height.toStringAsFixed(1)}" viewBox="0 0 ${frame.width.toStringAsFixed(1)} ${frame.height.toStringAsFixed(1)}">',
     );
 
-    if (frame.fill.enabled) {
+    if (frame.fill.enabled && !transparentBackground) {
       sb.writeln(
         '  <rect x="0" y="0" width="${frame.width.toStringAsFixed(1)}" height="${frame.height.toStringAsFixed(1)}" rx="${frame.cornerRadius.topLeft.toStringAsFixed(1)}" fill="${_hexRgb(frame.fill.color)}" fill-opacity="${(_alpha(frame.fill.color) * frame.opacity).toStringAsFixed(2)}" />',
       );
@@ -99,8 +124,10 @@ class ExportService {
       final ly = node.y - frame.y;
       final fillHex = _hexRgb(node.fill.color);
       final fillOp = (_alpha(node.fill.color) * node.opacity).toStringAsFixed(2);
+      final capAttr = ' stroke-linecap="${node.stroke.cap.name}"';
+      final joinAttr = ' stroke-linejoin="${node.stroke.join.name}"';
       final strokeAttr = node.stroke.enabled
-          ? ' stroke="${_hexRgb(node.stroke.color)}" stroke-width="${node.stroke.width.toStringAsFixed(1)}"'
+          ? ' stroke="${_hexRgb(node.stroke.color)}" stroke-width="${node.stroke.width.toStringAsFixed(1)}"$capAttr$joinAttr'
           : '';
       switch (node.type) {
         case NodeType.rectangle:
@@ -112,9 +139,26 @@ class ExportService {
         case NodeType.ellipse:
           final cx = lx + node.width / 2;
           final cy = ly + node.height / 2;
-          sb.writeln(
-            '  <ellipse cx="${cx.toStringAsFixed(1)}" cy="${cy.toStringAsFixed(1)}" rx="${(node.width / 2).toStringAsFixed(1)}" ry="${(node.height / 2).toStringAsFixed(1)}" fill="${node.fill.enabled ? fillHex : 'none'}" fill-opacity="$fillOp"$strokeAttr />',
-          );
+          final rx = node.width / 2;
+          final ry = node.height / 2;
+          if (node.arcSweepDeg < 359.5 || node.donutInnerRatio > 0.01) {
+            final d = _arcSvgPath(
+              cx,
+              cy,
+              rx,
+              ry,
+              node.arcStartDeg,
+              node.arcSweepDeg,
+              node.donutInnerRatio,
+            );
+            sb.writeln(
+              '  <path d="$d" fill="${node.fill.enabled ? fillHex : 'none'}" fill-opacity="$fillOp"$strokeAttr />',
+            );
+          } else {
+            sb.writeln(
+              '  <ellipse cx="${cx.toStringAsFixed(1)}" cy="${cy.toStringAsFixed(1)}" rx="${rx.toStringAsFixed(1)}" ry="${ry.toStringAsFixed(1)}" fill="${node.fill.enabled ? fillHex : 'none'}" fill-opacity="$fillOp"$strokeAttr />',
+            );
+          }
           break;
         case NodeType.polygon:
           final pts = _polygonSvgPoints(lx, ly, node.width, node.height, node.sides);
@@ -135,9 +179,17 @@ class ExportService {
             '  <polygon points="$pts" fill="${node.fill.enabled ? fillHex : 'none'}" fill-opacity="$fillOp"$strokeAttr />',
           );
           break;
+        case NodeType.path:
+          if (node.pathPoints.length >= 2) {
+            final d = _bezierSvgPath(lx, ly, node.width, node.height, node.pathPoints, node.pathClosed);
+            sb.writeln(
+              '  <path d="$d" fill="${node.fill.enabled && node.pathClosed ? fillHex : 'none'}" fill-opacity="$fillOp"$strokeAttr />',
+            );
+          }
+          break;
         case NodeType.line:
           sb.writeln(
-            '  <line x1="${lx.toStringAsFixed(1)}" y1="${(ly + node.height / 2).toStringAsFixed(1)}" x2="${(lx + node.width).toStringAsFixed(1)}" y2="${(ly + node.height / 2).toStringAsFixed(1)}" stroke="${_hexRgb(node.stroke.enabled ? node.stroke.color : node.fill.color)}" stroke-width="${math.max(1.0, node.stroke.width).toStringAsFixed(1)}" />',
+            '  <line x1="${lx.toStringAsFixed(1)}" y1="${(ly + node.height / 2).toStringAsFixed(1)}" x2="${(lx + node.width).toStringAsFixed(1)}" y2="${(ly + node.height / 2).toStringAsFixed(1)}" stroke="${_hexRgb(node.stroke.enabled ? node.stroke.color : node.fill.color)}" stroke-width="${math.max(1.0, node.stroke.width).toStringAsFixed(1)}"$capAttr />',
           );
           break;
         case NodeType.arrow:
@@ -147,7 +199,7 @@ class ExportService {
           final ym = ly + node.height / 2;
           final x2 = lx + node.width;
           sb.writeln(
-            '  <line x1="${lx.toStringAsFixed(1)}" y1="${ym.toStringAsFixed(1)}" x2="${(x2 - hs * 0.4).toStringAsFixed(1)}" y2="${ym.toStringAsFixed(1)}" stroke="$ac" stroke-width="${sw.toStringAsFixed(1)}" />',
+            '  <line x1="${lx.toStringAsFixed(1)}" y1="${ym.toStringAsFixed(1)}" x2="${(x2 - hs * 0.4).toStringAsFixed(1)}" y2="${ym.toStringAsFixed(1)}" stroke="$ac" stroke-width="${sw.toStringAsFixed(1)}"$capAttr />',
           );
           sb.writeln(
             '  <polygon points="${x2.toStringAsFixed(1)},${ym.toStringAsFixed(1)} ${(x2 - hs).toStringAsFixed(1)},${(ym - hs * 0.65).toStringAsFixed(1)} ${(x2 - hs).toStringAsFixed(1)},${(ym + hs * 0.65).toStringAsFixed(1)}" fill="$ac" />',
@@ -184,6 +236,65 @@ class ExportService {
     final file = File('${dir.path}/$safeName.svg');
     await file.writeAsString(sb.toString());
     return file;
+  }
+
+  static String _bezierSvgPath(
+    double x,
+    double y,
+    double w,
+    double h,
+    List<BezierPoint> pts,
+    bool closed,
+  ) {
+    final sb = StringBuffer();
+    final p0 = pts.first;
+    sb.write('M ${(x + p0.x * w).toStringAsFixed(1)} ${(y + p0.y * h).toStringAsFixed(1)}');
+    for (int i = 1; i < pts.length; i++) {
+      final prev = pts[i - 1];
+      final curr = pts[i];
+      sb.write(
+        ' C ${(x + prev.handleOutX * w).toStringAsFixed(1)} ${(y + prev.handleOutY * h).toStringAsFixed(1)}'
+        ' ${(x + curr.handleInX * w).toStringAsFixed(1)} ${(y + curr.handleInY * h).toStringAsFixed(1)}'
+        ' ${(x + curr.x * w).toStringAsFixed(1)} ${(y + curr.y * h).toStringAsFixed(1)}',
+      );
+    }
+    if (closed) {
+      final last = pts.last;
+      sb.write(
+        ' C ${(x + last.handleOutX * w).toStringAsFixed(1)} ${(y + last.handleOutY * h).toStringAsFixed(1)}'
+        ' ${(x + p0.handleInX * w).toStringAsFixed(1)} ${(y + p0.handleInY * h).toStringAsFixed(1)}'
+        ' ${(x + p0.x * w).toStringAsFixed(1)} ${(y + p0.y * h).toStringAsFixed(1)} Z',
+      );
+    }
+    return sb.toString();
+  }
+
+  static String _arcSvgPath(
+    double cx,
+    double cy,
+    double rx,
+    double ry,
+    double startDeg,
+    double sweepDeg,
+    double innerRatio,
+  ) {
+    final sr = startDeg * math.pi / 180.0;
+    final er = (startDeg + sweepDeg.clamp(1, 359.9)) * math.pi / 180.0;
+    final large = sweepDeg > 180 ? 1 : 0;
+    final x1 = cx + math.cos(sr) * rx;
+    final y1 = cy + math.sin(sr) * ry;
+    final x2 = cx + math.cos(er) * rx;
+    final y2 = cy + math.sin(er) * ry;
+    if (innerRatio <= 0.01) {
+      return 'M ${cx.toStringAsFixed(1)} ${cy.toStringAsFixed(1)} L ${x1.toStringAsFixed(1)} ${y1.toStringAsFixed(1)} A ${rx.toStringAsFixed(1)} ${ry.toStringAsFixed(1)} 0 $large 1 ${x2.toStringAsFixed(1)} ${y2.toStringAsFixed(1)} Z';
+    }
+    final irx = rx * innerRatio.clamp(0.1, 0.9);
+    final iry = ry * innerRatio.clamp(0.1, 0.9);
+    final ix1 = cx + math.cos(er) * irx;
+    final iy1 = cy + math.sin(er) * iry;
+    final ix2 = cx + math.cos(sr) * irx;
+    final iy2 = cy + math.sin(sr) * iry;
+    return 'M ${x1.toStringAsFixed(1)} ${y1.toStringAsFixed(1)} A ${rx.toStringAsFixed(1)} ${ry.toStringAsFixed(1)} 0 $large 1 ${x2.toStringAsFixed(1)} ${y2.toStringAsFixed(1)} L ${ix1.toStringAsFixed(1)} ${iy1.toStringAsFixed(1)} A ${irx.toStringAsFixed(1)} ${iry.toStringAsFixed(1)} 0 $large 0 ${ix2.toStringAsFixed(1)} ${iy2.toStringAsFixed(1)} Z';
   }
 
   static String _polygonSvgPoints(double x, double y, double w, double h, int sides) {
@@ -231,5 +342,10 @@ class ExportService {
 
   static Future<void> shareFile(File file, String subject) async {
     await Share.shareXFiles([XFile(file.path)], subject: subject);
+  }
+
+  static Future<void> shareFiles(List<File> files, String subject) async {
+    if (files.isEmpty) return;
+    await Share.shareXFiles(files.map((f) => XFile(f.path)).toList(), subject: subject);
   }
 }

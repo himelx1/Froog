@@ -448,8 +448,23 @@ class FroogCanvasPainter extends CustomPainter {
         break;
 
       case NodeType.ellipse:
-        if (node.fill.enabled) canvas.drawOval(rect, fillPaint);
-        if (node.stroke.enabled) _drawStroke(canvas, rect: rect, ovalRect: rect, stroke: node.stroke);
+        if (node.arcSweepDeg < 359.5 || node.donutInnerRatio > 0.01) {
+          final arcPath = _ellipseArcPath(
+            rect,
+            node.arcStartDeg,
+            node.arcSweepDeg,
+            node.donutInnerRatio,
+          );
+          if (node.fill.enabled) canvas.drawPath(arcPath, fillPaint);
+          if (node.stroke.enabled) {
+            _drawStroke(canvas, rect: rect, customPath: arcPath, stroke: node.stroke);
+          }
+        } else {
+          if (node.fill.enabled) canvas.drawOval(rect, fillPaint);
+          if (node.stroke.enabled) {
+            _drawStroke(canvas, rect: rect, ovalRect: rect, stroke: node.stroke);
+          }
+        }
         break;
 
       case NodeType.polygon:
@@ -462,6 +477,18 @@ class FroogCanvasPainter extends CustomPainter {
         final star = _starPath(rect, node.sides, node.starInnerRatio);
         if (node.fill.enabled) canvas.drawPath(star, fillPaint);
         if (node.stroke.enabled) _drawStroke(canvas, rect: rect, customPath: star, stroke: node.stroke);
+        break;
+
+      case NodeType.path:
+        if (node.pathPoints.length >= 2) {
+          final bp = _bezierPath(rect, node.pathPoints, node.pathClosed);
+          if (node.fill.enabled && node.pathClosed) {
+            canvas.drawPath(bp, fillPaint);
+          }
+          if (node.stroke.enabled) {
+            _drawStroke(canvas, rect: rect, customPath: bp, stroke: node.stroke);
+          }
+        }
         break;
 
       case NodeType.line:
@@ -695,7 +722,17 @@ class FroogCanvasPainter extends CustomPainter {
     final paint = Paint()
       ..color = Color(stroke.color)
       ..style = PaintingStyle.stroke
-      ..strokeWidth = stroke.width;
+      ..strokeWidth = stroke.width
+      ..strokeCap = switch (stroke.cap) {
+        NodeStrokeCap.butt => StrokeCap.butt,
+        NodeStrokeCap.round => StrokeCap.round,
+        NodeStrokeCap.square => StrokeCap.square,
+      }
+      ..strokeJoin = switch (stroke.join) {
+        NodeStrokeJoin.miter => StrokeJoin.miter,
+        NodeStrokeJoin.round => StrokeJoin.round,
+        NodeStrokeJoin.bevel => StrokeJoin.bevel,
+      };
 
     // Per-side borders for rectangles/frames
     if (rrect != null && !stroke.isAllSides) {
@@ -747,4 +784,75 @@ class FroogCanvasPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant FroogCanvasPainter oldDelegate) => true;
+
+  static Path _bezierPath(Rect rect, List<BezierPoint> pts, bool closed) {
+    final path = Path();
+    if (pts.isEmpty) return path;
+    final p0 = pts.first;
+    path.moveTo(rect.left + p0.x * rect.width, rect.top + p0.y * rect.height);
+    for (int i = 1; i < pts.length; i++) {
+      final prev = pts[i - 1];
+      final curr = pts[i];
+      path.cubicTo(
+        rect.left + prev.handleOutX * rect.width,
+        rect.top + prev.handleOutY * rect.height,
+        rect.left + curr.handleInX * rect.width,
+        rect.top + curr.handleInY * rect.height,
+        rect.left + curr.x * rect.width,
+        rect.top + curr.y * rect.height,
+      );
+    }
+    if (closed && pts.length >= 2) {
+      final last = pts.last;
+      path.cubicTo(
+        rect.left + last.handleOutX * rect.width,
+        rect.top + last.handleOutY * rect.height,
+        rect.left + p0.handleInX * rect.width,
+        rect.top + p0.handleInY * rect.height,
+        rect.left + p0.x * rect.width,
+        rect.top + p0.y * rect.height,
+      );
+      path.close();
+    }
+    return path;
+  }
+
+  static Path _ellipseArcPath(
+    Rect rect,
+    double startDeg,
+    double sweepDeg,
+    double donutInnerRatio,
+  ) {
+    final startRad = startDeg * math.pi / 180.0;
+    final sweepRad = sweepDeg.clamp(1.0, 359.9) * math.pi / 180.0;
+    final outer = Path();
+    if (donutInnerRatio <= 0.01) {
+      if (sweepDeg >= 359.5) {
+        outer.addOval(rect);
+      } else {
+        outer.moveTo(rect.center.dx, rect.center.dy);
+        outer.arcTo(rect, startRad, sweepRad, false);
+        outer.close();
+      }
+      return outer;
+    }
+    final innerW = rect.width * donutInnerRatio.clamp(0.1, 0.9);
+    final innerH = rect.height * donutInnerRatio.clamp(0.1, 0.9);
+    final innerRect = Rect.fromCenter(
+      center: rect.center,
+      width: innerW,
+      height: innerH,
+    );
+    final inner = Path();
+    if (sweepDeg >= 359.5) {
+      outer.addOval(rect);
+      inner.addOval(innerRect);
+    } else {
+      outer.moveTo(rect.center.dx, rect.center.dy);
+      outer.arcTo(rect, startRad, sweepRad, false);
+      outer.close();
+      inner.addOval(innerRect);
+    }
+    return Path.combine(PathOperation.difference, outer, inner);
+  }
 }

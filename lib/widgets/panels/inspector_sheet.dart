@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import '../../models/design_node.dart';
 import '../../models/device_preset.dart';
 import '../../services/cdn_asset_service.dart';
+import '../../services/code_inspect_service.dart';
 import '../../services/export_service.dart';
 import '../../state/editor_controller.dart';
 import '../../state/settings_controller.dart';
@@ -19,6 +21,8 @@ class InspectorSheet extends StatefulWidget {
 
 class _InspectorSheetState extends State<InspectorSheet> {
   int _tab = 0;
+  bool _transparentExport = false;
+  bool _codeFlutter = false;
 
   @override
   Widget build(BuildContext context) {
@@ -607,6 +611,11 @@ class _InspectorSheetState extends State<InspectorSheet> {
                     child: _exportBtn(
                       '3×',
                       () => _exportPng(context, editor, node, 3.0),
+                    ),
+                    const SizedBox(width: 6),
+                    _actionChip(
+                      'All PNG',
+                      () => _exportAllPng(context, editor),
                     ),
                   ),
                   const SizedBox(width: 4),
@@ -1228,6 +1237,7 @@ class _InspectorSheetState extends State<InspectorSheet> {
         allNodes: editor.nodes,
         imageCache: editor.imageCache,
         pixelRatio: ratio,
+        transparentBackground: _transparentExport,
       );
       await ExportService.shareFile(file, '${frame.name} PNG');
     } catch (e) {
@@ -1246,6 +1256,7 @@ class _InspectorSheetState extends State<InspectorSheet> {
       final file = await ExportService.exportFrameToSvg(
         frame: frame,
         allNodes: editor.nodes,
+        transparentBackground: _transparentExport,
       );
       await ExportService.shareFile(file, '${frame.name} SVG');
     } catch (e) {
@@ -1253,5 +1264,73 @@ class _InspectorSheetState extends State<InspectorSheet> {
         SnackBar(content: Text('SVG export failed: $e')),
       );
     }
+  }
+
+  Future<void> _exportAllPng(BuildContext context, EditorController editor) async {
+    final page = editor.activePage;
+    if (page == null) return;
+    try {
+      final files = await ExportService.exportAllFramesPng(
+        page: page,
+        imageCache: editor.imageCache,
+        pixelRatio: 2.0,
+        transparentBackground: _transparentExport,
+      );
+      if (files.isNotEmpty) {
+        await ExportService.shareFiles(files, '${page.name} Frames');
+      }
+    } catch (e) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Batch export failed: $e')),
+        );
+      }
+    }
+  }
+
+  // ignore: unused_element
+  Widget _buildCodeInspectBox(BuildContext context, DesignNode node) {
+    final code = _codeFlutter
+        ? CodeInspectService.toFlutter(node)
+        : CodeInspectService.toCss(node);
+    return FroogSection(
+      title: 'Code Inspect',
+      children: [
+        Row(
+          children: [
+            _actionChip('CSS', () => setState(() => _codeFlutter = false)),
+            const SizedBox(width: 6),
+            _actionChip('Flutter', () => setState(() => _codeFlutter = true)),
+            const Spacer(),
+            _actionChip('Copy', () {
+              Clipboard.setData(ClipboardData(text: code));
+              ScaffoldMessenger.of(context).showSnackBar(
+                const SnackBar(
+                  content: Text('Code copied to clipboard'),
+                  duration: Duration(seconds: 1),
+                ),
+              );
+            }),
+          ],
+        ),
+        const SizedBox(height: 6),
+        Container(
+          width: double.infinity,
+          padding: const EdgeInsets.all(8),
+          decoration: BoxDecoration(
+            color: FroogTheme.canvasBg,
+            borderRadius: BorderRadius.circular(5),
+            border: Border.all(color: FroogTheme.borderSubtle),
+          ),
+          child: SelectableText(
+            code,
+            style: FroogTheme.uiText(
+              size: 9.5,
+              color: FroogTheme.textSecondary,
+            ).copyWith(fontFamily: 'monospace'),
+          ),
+        ),
+      ],
+    );
   }
 }

@@ -8,6 +8,7 @@ enum NodeType {
   arrow,
   polygon,
   star,
+  path,
   text,
   image,
   icon,
@@ -22,6 +23,24 @@ enum FillType {
 enum StrokeStyleType {
   solid,
   dashed,
+}
+
+enum NodeStrokeCap {
+  butt,
+  round,
+  square,
+}
+
+enum NodeStrokeJoin {
+  miter,
+  round,
+  bevel,
+}
+
+enum NodeStrokeAlign {
+  center,
+  inside,
+  outside,
 }
 
 enum NodeTextAlign {
@@ -58,6 +77,145 @@ enum ImageFitMode {
   cover,
   contain,
   fill,
+}
+
+enum ConstraintH {
+  left,
+  right,
+  leftRight,
+  center,
+  scale,
+}
+
+enum ConstraintV {
+  top,
+  bottom,
+  topBottom,
+  center,
+  scale,
+}
+
+enum AutoLayoutDirection {
+  none,
+  row,
+  column,
+}
+
+enum AutoLayoutAlign {
+  start,
+  center,
+  end,
+  spaceBetween,
+}
+
+enum BooleanOp {
+  union,
+  subtract,
+  intersect,
+  exclude,
+}
+
+class BezierPoint {
+  final double x; // normalized 0..1 relative to node box
+  final double y; // normalized 0..1 relative to node box
+  final double handleInX;
+  final double handleInY;
+  final double handleOutX;
+  final double handleOutY;
+
+  const BezierPoint({
+    required this.x,
+    required this.y,
+    double? handleInX,
+    double? handleInY,
+    double? handleOutX,
+    double? handleOutY,
+  })  : handleInX = handleInX ?? x,
+        handleInY = handleInY ?? y,
+        handleOutX = handleOutX ?? x,
+        handleOutY = handleOutY ?? y;
+
+  BezierPoint copyWith({
+    double? x,
+    double? y,
+    double? handleInX,
+    double? handleInY,
+    double? handleOutX,
+    double? handleOutY,
+  }) {
+    return BezierPoint(
+      x: x ?? this.x,
+      y: y ?? this.y,
+      handleInX: handleInX ?? this.handleInX,
+      handleInY: handleInY ?? this.handleInY,
+      handleOutX: handleOutX ?? this.handleOutX,
+      handleOutY: handleOutY ?? this.handleOutY,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'x': x,
+        'y': y,
+        'inX': handleInX,
+        'inY': handleInY,
+        'outX': handleOutX,
+        'outY': handleOutY,
+      };
+
+  factory BezierPoint.fromJson(Map<String, dynamic> json) {
+    final x = (json['x'] as num?)?.toDouble() ?? 0.0;
+    final y = (json['y'] as num?)?.toDouble() ?? 0.0;
+    return BezierPoint(
+      x: x,
+      y: y,
+      handleInX: (json['inX'] as num?)?.toDouble() ?? x,
+      handleInY: (json['inY'] as num?)?.toDouble() ?? y,
+      handleOutX: (json['outX'] as num?)?.toDouble() ?? x,
+      handleOutY: (json['outY'] as num?)?.toDouble() ?? y,
+    );
+  }
+}
+
+class ImageAdjustments {
+  final double brightness; // -1.0 .. 1.0
+  final double contrast; // -1.0 .. 1.0
+  final double saturation; // -1.0 .. 1.0
+
+  const ImageAdjustments({
+    this.brightness = 0.0,
+    this.contrast = 0.0,
+    this.saturation = 0.0,
+  });
+
+  bool get isDefault =>
+      brightness.abs() < 0.001 &&
+      contrast.abs() < 0.001 &&
+      saturation.abs() < 0.001;
+
+  ImageAdjustments copyWith({
+    double? brightness,
+    double? contrast,
+    double? saturation,
+  }) {
+    return ImageAdjustments(
+      brightness: brightness ?? this.brightness,
+      contrast: contrast ?? this.contrast,
+      saturation: saturation ?? this.saturation,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'brightness': brightness,
+        'contrast': contrast,
+        'saturation': saturation,
+      };
+
+  factory ImageAdjustments.fromJson(Map<String, dynamic> json) =>
+      ImageAdjustments(
+        brightness: (json['brightness'] as num?)?.toDouble() ?? 0.0,
+        contrast: (json['contrast'] as num?)?.toDouble() ?? 0.0,
+        saturation: (json['saturation'] as num?)?.toDouble() ?? 0.0,
+      );
 }
 
 class FillStyle {
@@ -117,6 +275,9 @@ class StrokeStyle {
   final int color;
   final double width;
   final StrokeStyleType styleType;
+  final NodeStrokeCap cap;
+  final NodeStrokeJoin join;
+  final NodeStrokeAlign align;
   final bool enabled;
   // Per-side border toggles (used for rectangles/frames/images)
   final bool sideTop;
@@ -128,6 +289,9 @@ class StrokeStyle {
     this.color = 0xFF444444,
     this.width = 1.0,
     this.styleType = StrokeStyleType.solid,
+    this.cap = NodeStrokeCap.round,
+    this.join = NodeStrokeJoin.round,
+    this.align = NodeStrokeAlign.center,
     this.enabled = false,
     this.sideTop = true,
     this.sideRight = true,
@@ -141,6 +305,9 @@ class StrokeStyle {
     int? color,
     double? width,
     StrokeStyleType? styleType,
+    NodeStrokeCap? cap,
+    NodeStrokeJoin? join,
+    NodeStrokeAlign? align,
     bool? enabled,
     bool? sideTop,
     bool? sideRight,
@@ -151,6 +318,9 @@ class StrokeStyle {
       color: color ?? this.color,
       width: width ?? this.width,
       styleType: styleType ?? this.styleType,
+      cap: cap ?? this.cap,
+      join: join ?? this.join,
+      align: align ?? this.align,
       enabled: enabled ?? this.enabled,
       sideTop: sideTop ?? this.sideTop,
       sideRight: sideRight ?? this.sideRight,
@@ -163,6 +333,9 @@ class StrokeStyle {
         'color': color,
         'width': width,
         'styleType': styleType.name,
+        'cap': cap.name,
+        'join': join.name,
+        'align': align.name,
         'enabled': enabled,
         'sideTop': sideTop,
         'sideRight': sideRight,
@@ -176,6 +349,18 @@ class StrokeStyle {
         styleType: StrokeStyleType.values.firstWhere(
           (e) => e.name == json['styleType'],
           orElse: () => StrokeStyleType.solid,
+        ),
+        cap: NodeStrokeCap.values.firstWhere(
+          (e) => e.name == json['cap'],
+          orElse: () => NodeStrokeCap.round,
+        ),
+        join: NodeStrokeJoin.values.firstWhere(
+          (e) => e.name == json['join'],
+          orElse: () => NodeStrokeJoin.round,
+        ),
+        align: NodeStrokeAlign.values.firstWhere(
+          (e) => e.name == json['align'],
+          orElse: () => NodeStrokeAlign.center,
         ),
         enabled: json['enabled'] as bool? ?? false,
         sideTop: json['sideTop'] as bool? ?? true,
@@ -334,6 +519,36 @@ class DesignNode {
   final int sides; // polygon/star
   final double starInnerRatio; // 0.15..0.90
 
+  // Ellipse arc / donut
+  final double arcStartDeg;
+  final double arcSweepDeg;
+  final double donutInnerRatio; // 0.0 = solid, 0.1..0.9 = ring
+
+  // Vector Bezier path (NodeType.path)
+  final List<BezierPoint> pathPoints;
+  final bool pathClosed;
+  final BooleanOp? booleanOp;
+
+  // Constraints (relative to parentFrameId)
+  final ConstraintH constraintH;
+  final ConstraintV constraintV;
+
+  // Frame Auto-Layout (static flexbox)
+  final AutoLayoutDirection autoLayoutDirection;
+  final double autoLayoutGap;
+  final double autoLayoutPadTop;
+  final double autoLayoutPadRight;
+  final double autoLayoutPadBottom;
+  final double autoLayoutPadLeft;
+  final AutoLayoutAlign autoLayoutAlign;
+  final AutoLayoutAlign autoLayoutCrossAlign;
+  final bool autoLayoutWrap;
+
+  // Component & Masking
+  final bool isMask;
+  final bool isMainComponent;
+  final String? mainComponentId;
+
   final double opacity;
   final NodeBlendMode blendMode;
   final bool visible;
@@ -367,6 +582,7 @@ class DesignNode {
   // Image
   final String? imagePath;
   final ImageFitMode imageFit;
+  final ImageAdjustments imageAdjustments;
 
   // CDN Icon
   final String? iconName;
@@ -388,6 +604,26 @@ class DesignNode {
     this.flipV = false,
     this.sides = 6,
     this.starInnerRatio = 0.45,
+    this.arcStartDeg = 0.0,
+    this.arcSweepDeg = 360.0,
+    this.donutInnerRatio = 0.0,
+    this.pathPoints = const [],
+    this.pathClosed = true,
+    this.booleanOp,
+    this.constraintH = ConstraintH.left,
+    this.constraintV = ConstraintV.top,
+    this.autoLayoutDirection = AutoLayoutDirection.none,
+    this.autoLayoutGap = 8.0,
+    this.autoLayoutPadTop = 12.0,
+    this.autoLayoutPadRight = 12.0,
+    this.autoLayoutPadBottom = 12.0,
+    this.autoLayoutPadLeft = 12.0,
+    this.autoLayoutAlign = AutoLayoutAlign.start,
+    this.autoLayoutCrossAlign = AutoLayoutAlign.start,
+    this.autoLayoutWrap = false,
+    this.isMask = false,
+    this.isMainComponent = false,
+    this.mainComponentId,
     this.opacity = 1.0,
     this.blendMode = NodeBlendMode.normal,
     this.visible = true,
@@ -414,6 +650,7 @@ class DesignNode {
     this.strikethrough = false,
     this.imagePath,
     this.imageFit = ImageFitMode.cover,
+    this.imageAdjustments = const ImageAdjustments(),
     this.iconName,
     this.iconSvgRaw,
   });
@@ -453,6 +690,26 @@ class DesignNode {
     bool? flipV,
     int? sides,
     double? starInnerRatio,
+    double? arcStartDeg,
+    double? arcSweepDeg,
+    double? donutInnerRatio,
+    List<BezierPoint>? pathPoints,
+    bool? pathClosed,
+    Object? booleanOp = _sentinel,
+    ConstraintH? constraintH,
+    ConstraintV? constraintV,
+    AutoLayoutDirection? autoLayoutDirection,
+    double? autoLayoutGap,
+    double? autoLayoutPadTop,
+    double? autoLayoutPadRight,
+    double? autoLayoutPadBottom,
+    double? autoLayoutPadLeft,
+    AutoLayoutAlign? autoLayoutAlign,
+    AutoLayoutAlign? autoLayoutCrossAlign,
+    bool? autoLayoutWrap,
+    bool? isMask,
+    bool? isMainComponent,
+    Object? mainComponentId = _sentinel,
     double? opacity,
     NodeBlendMode? blendMode,
     bool? visible,
@@ -479,6 +736,7 @@ class DesignNode {
     bool? strikethrough,
     Object? imagePath = _sentinel,
     ImageFitMode? imageFit,
+    ImageAdjustments? imageAdjustments,
     Object? iconName = _sentinel,
     Object? iconSvgRaw = _sentinel,
   }) {
@@ -500,6 +758,30 @@ class DesignNode {
       flipV: flipV ?? this.flipV,
       sides: sides ?? this.sides,
       starInnerRatio: starInnerRatio ?? this.starInnerRatio,
+      arcStartDeg: arcStartDeg ?? this.arcStartDeg,
+      arcSweepDeg: arcSweepDeg ?? this.arcSweepDeg,
+      donutInnerRatio: donutInnerRatio ?? this.donutInnerRatio,
+      pathPoints: pathPoints ?? this.pathPoints,
+      pathClosed: pathClosed ?? this.pathClosed,
+      booleanOp: identical(booleanOp, _sentinel)
+          ? this.booleanOp
+          : booleanOp as BooleanOp?,
+      constraintH: constraintH ?? this.constraintH,
+      constraintV: constraintV ?? this.constraintV,
+      autoLayoutDirection: autoLayoutDirection ?? this.autoLayoutDirection,
+      autoLayoutGap: autoLayoutGap ?? this.autoLayoutGap,
+      autoLayoutPadTop: autoLayoutPadTop ?? this.autoLayoutPadTop,
+      autoLayoutPadRight: autoLayoutPadRight ?? this.autoLayoutPadRight,
+      autoLayoutPadBottom: autoLayoutPadBottom ?? this.autoLayoutPadBottom,
+      autoLayoutPadLeft: autoLayoutPadLeft ?? this.autoLayoutPadLeft,
+      autoLayoutAlign: autoLayoutAlign ?? this.autoLayoutAlign,
+      autoLayoutCrossAlign: autoLayoutCrossAlign ?? this.autoLayoutCrossAlign,
+      autoLayoutWrap: autoLayoutWrap ?? this.autoLayoutWrap,
+      isMask: isMask ?? this.isMask,
+      isMainComponent: isMainComponent ?? this.isMainComponent,
+      mainComponentId: identical(mainComponentId, _sentinel)
+          ? this.mainComponentId
+          : mainComponentId as String?,
       opacity: opacity ?? this.opacity,
       blendMode: blendMode ?? this.blendMode,
       visible: visible ?? this.visible,
@@ -527,6 +809,7 @@ class DesignNode {
       imagePath:
           identical(imagePath, _sentinel) ? this.imagePath : imagePath as String?,
       imageFit: imageFit ?? this.imageFit,
+      imageAdjustments: imageAdjustments ?? this.imageAdjustments,
       iconName:
           identical(iconName, _sentinel) ? this.iconName : iconName as String?,
       iconSvgRaw: identical(iconSvgRaw, _sentinel)
@@ -551,6 +834,26 @@ class DesignNode {
         'flipV': flipV,
         'sides': sides,
         'starInnerRatio': starInnerRatio,
+        'arcStartDeg': arcStartDeg,
+        'arcSweepDeg': arcSweepDeg,
+        'donutInnerRatio': donutInnerRatio,
+        'pathPoints': pathPoints.map((p) => p.toJson()).toList(),
+        'pathClosed': pathClosed,
+        'booleanOp': booleanOp?.name,
+        'constraintH': constraintH.name,
+        'constraintV': constraintV.name,
+        'autoLayoutDirection': autoLayoutDirection.name,
+        'autoLayoutGap': autoLayoutGap,
+        'autoLayoutPadTop': autoLayoutPadTop,
+        'autoLayoutPadRight': autoLayoutPadRight,
+        'autoLayoutPadBottom': autoLayoutPadBottom,
+        'autoLayoutPadLeft': autoLayoutPadLeft,
+        'autoLayoutAlign': autoLayoutAlign.name,
+        'autoLayoutCrossAlign': autoLayoutCrossAlign.name,
+        'autoLayoutWrap': autoLayoutWrap,
+        'isMask': isMask,
+        'isMainComponent': isMainComponent,
+        'mainComponentId': mainComponentId,
         'opacity': opacity,
         'blendMode': blendMode.name,
         'visible': visible,
@@ -577,6 +880,7 @@ class DesignNode {
         'strikethrough': strikethrough,
         'imagePath': imagePath,
         'imageFit': imageFit.name,
+        'imageAdjustments': imageAdjustments.toJson(),
         'iconName': iconName,
         'iconSvgRaw': iconSvgRaw,
       };
@@ -600,6 +904,52 @@ class DesignNode {
         flipV: json['flipV'] as bool? ?? false,
         sides: (json['sides'] as num?)?.toInt() ?? 6,
         starInnerRatio: (json['starInnerRatio'] as num?)?.toDouble() ?? 0.45,
+        arcStartDeg: (json['arcStartDeg'] as num?)?.toDouble() ?? 0.0,
+        arcSweepDeg: (json['arcSweepDeg'] as num?)?.toDouble() ?? 360.0,
+        donutInnerRatio: (json['donutInnerRatio'] as num?)?.toDouble() ?? 0.0,
+        pathPoints: (json['pathPoints'] as List<dynamic>? ?? [])
+            .map((e) => BezierPoint.fromJson(e as Map<String, dynamic>))
+            .toList(),
+        pathClosed: json['pathClosed'] as bool? ?? true,
+        booleanOp: json['booleanOp'] != null
+            ? BooleanOp.values.firstWhere(
+                (e) => e.name == json['booleanOp'],
+                orElse: () => BooleanOp.union,
+              )
+            : null,
+        constraintH: ConstraintH.values.firstWhere(
+          (e) => e.name == json['constraintH'],
+          orElse: () => ConstraintH.left,
+        ),
+        constraintV: ConstraintV.values.firstWhere(
+          (e) => e.name == json['constraintV'],
+          orElse: () => ConstraintV.top,
+        ),
+        autoLayoutDirection: AutoLayoutDirection.values.firstWhere(
+          (e) => e.name == json['autoLayoutDirection'],
+          orElse: () => AutoLayoutDirection.none,
+        ),
+        autoLayoutGap: (json['autoLayoutGap'] as num?)?.toDouble() ?? 8.0,
+        autoLayoutPadTop:
+            (json['autoLayoutPadTop'] as num?)?.toDouble() ?? 12.0,
+        autoLayoutPadRight:
+            (json['autoLayoutPadRight'] as num?)?.toDouble() ?? 12.0,
+        autoLayoutPadBottom:
+            (json['autoLayoutPadBottom'] as num?)?.toDouble() ?? 12.0,
+        autoLayoutPadLeft:
+            (json['autoLayoutPadLeft'] as num?)?.toDouble() ?? 12.0,
+        autoLayoutAlign: AutoLayoutAlign.values.firstWhere(
+          (e) => e.name == json['autoLayoutAlign'],
+          orElse: () => AutoLayoutAlign.start,
+        ),
+        autoLayoutCrossAlign: AutoLayoutAlign.values.firstWhere(
+          (e) => e.name == json['autoLayoutCrossAlign'],
+          orElse: () => AutoLayoutAlign.start,
+        ),
+        autoLayoutWrap: json['autoLayoutWrap'] as bool? ?? false,
+        isMask: json['isMask'] as bool? ?? false,
+        isMainComponent: json['isMainComponent'] as bool? ?? false,
+        mainComponentId: json['mainComponentId'] as String?,
         opacity: (json['opacity'] as num?)?.toDouble() ?? 1.0,
         blendMode: NodeBlendMode.values.firstWhere(
           (e) => e.name == json['blendMode'],
@@ -650,6 +1000,10 @@ class DesignNode {
           (e) => e.name == json['imageFit'],
           orElse: () => ImageFitMode.cover,
         ),
+        imageAdjustments: json['imageAdjustments'] != null
+            ? ImageAdjustments.fromJson(
+                json['imageAdjustments'] as Map<String, dynamic>)
+            : const ImageAdjustments(),
         iconName: json['iconName'] as String?,
         iconSvgRaw: json['iconSvgRaw'] as String?,
       );
