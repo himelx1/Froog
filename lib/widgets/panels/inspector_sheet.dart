@@ -1,0 +1,945 @@
+import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
+import '../../models/design_node.dart';
+import '../../models/device_preset.dart';
+import '../../services/cdn_asset_service.dart';
+import '../../services/export_service.dart';
+import '../../state/editor_controller.dart';
+import '../../state/settings_controller.dart';
+import '../../theme/froog_theme.dart';
+import '../common/froog_controls.dart';
+import 'color_picker_dialog.dart';
+
+class InspectorSheet extends StatefulWidget {
+  const InspectorSheet({super.key});
+
+  @override
+  State<InspectorSheet> createState() => _InspectorSheetState();
+}
+
+class _InspectorSheetState extends State<InspectorSheet> {
+  int _tab = 0; // 0 = Design, 1 = Style, 2 = Effects
+
+  @override
+  Widget build(BuildContext context) {
+    final editor = context.watch<EditorController>();
+    final settingsCtrl = context.watch<SettingsController>();
+    final node = editor.selectedNode;
+
+    return Container(
+      height: 320,
+      decoration: const BoxDecoration(
+        color: FroogTheme.surface,
+        border: Border(top: BorderSide(color: FroogTheme.border, width: 1)),
+      ),
+      child: Column(
+        children: [
+          // Header + Tabs
+          Container(
+            height: 38,
+            padding: const EdgeInsets.symmetric(horizontal: 10),
+            decoration: const BoxDecoration(
+              border: Border(
+                bottom: BorderSide(color: FroogTheme.borderSubtle, width: 1),
+              ),
+            ),
+            child: Row(
+              children: [
+                if (node == null)
+                  Text(
+                    'Canvas',
+                    style: FroogTheme.uiText(size: 12, weight: FontWeight.w600),
+                  )
+                else ...[
+                  _tabButton('Design', 0),
+                  _tabButton('Style', 1),
+                  _tabButton('Effects', 2),
+                ],
+                const Spacer(),
+                if (node != null)
+                  Text(
+                    node.name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: FroogTheme.uiText(
+                      size: 10.5,
+                      color: FroogTheme.textMuted,
+                    ),
+                  ),
+                const SizedBox(width: 4),
+                IconButton(
+                  visualDensity: VisualDensity.compact,
+                  padding: EdgeInsets.zero,
+                  constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+                  icon: const Icon(Icons.close, size: 16),
+                  onPressed: editor.closePanel,
+                ),
+              ],
+            ),
+          ),
+
+          Expanded(
+            child: node == null
+                ? _buildCanvasSettings(context, editor, settingsCtrl)
+                : switch (_tab) {
+                    0 => _buildDesignTab(context, editor, node),
+                    1 => _buildStyleTab(context, editor, node),
+                    _ => _buildEffectsTab(context, editor, node),
+                  },
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _tabButton(String label, int index) {
+    final isSel = _tab == index;
+    return Padding(
+      padding: const EdgeInsets.only(right: 6),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(4),
+        onTap: () => setState(() => _tab = index),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+          decoration: BoxDecoration(
+            color: isSel ? FroogTheme.accentSoft : Colors.transparent,
+            borderRadius: BorderRadius.circular(4),
+          ),
+          child: Text(
+            label,
+            style: FroogTheme.uiText(
+              size: 11.5,
+              weight: isSel ? FontWeight.w600 : FontWeight.w400,
+              color: isSel ? FroogTheme.accent : FroogTheme.textSecondary,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildCanvasSettings(
+    BuildContext context,
+    EditorController editor,
+    SettingsController settingsCtrl,
+  ) {
+    final page = editor.activePage;
+    final s = settingsCtrl.settings;
+    return ListView(
+      children: [
+        FroogSection(
+          title: 'Canvas Background',
+          children: [
+            FroogColorRow(
+              label: 'Canvas',
+              argbColor: page?.backgroundColor ?? 0xFF1E1E1E,
+              onTap: () async {
+                final picked = await showFroogFillPicker(
+                  context,
+                  initial: FillStyle(color: page?.backgroundColor ?? 0xFF1E1E1E),
+                  allowGradients: false,
+                );
+                if (picked != null) {
+                  editor.updatePageBackground(picked.color);
+                }
+              },
+            ),
+          ],
+        ),
+        FroogSection(
+          title: 'Grid & Guides',
+          children: [
+            FroogToggle(
+              label: 'Show Dot Grid',
+              value: s.showGrid,
+              onChanged: (v) => settingsCtrl.update(s.copyWith(showGrid: v)),
+            ),
+            FroogToggle(
+              label: 'Snap to Grid',
+              value: s.snapToGrid,
+              onChanged: (v) => settingsCtrl.update(s.copyWith(snapToGrid: v)),
+            ),
+            FroogSlider(
+              label: 'Grid Step',
+              value: s.gridSize,
+              min: 4,
+              max: 32,
+              formatter: (v) => '${v.round()}px',
+              onChanged: (v) =>
+                  settingsCtrl.update(s.copyWith(gridSize: v.roundToDouble())),
+            ),
+            FroogToggle(
+              label: 'Show Safe Area Guides',
+              value: s.showSafeArea,
+              onChanged: (v) => settingsCtrl.update(s.copyWith(showSafeArea: v)),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  Widget _buildDesignTab(
+    BuildContext context,
+    EditorController editor,
+    DesignNode node,
+  ) {
+    return ListView(
+      children: [
+        if (node.parentFrameId != null)
+          FroogSection(
+            title: 'Alignment',
+            children: [
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  _alignBtn(Icons.align_horizontal_left, AlignmentAction.left, editor),
+                  _alignBtn(Icons.align_horizontal_center, AlignmentAction.centerH, editor),
+                  _alignBtn(Icons.align_horizontal_right, AlignmentAction.right, editor),
+                  _alignBtn(Icons.align_vertical_top, AlignmentAction.top, editor),
+                  _alignBtn(Icons.align_vertical_center, AlignmentAction.centerV, editor),
+                  _alignBtn(Icons.align_vertical_bottom, AlignmentAction.bottom, editor),
+                ],
+              ),
+            ],
+          ),
+
+        if (node.type == NodeType.frame)
+          FroogSection(
+            title: 'Device Frame',
+            children: [
+              FroogDropdown<String>(
+                value: DevicePresets.all.any((p) => p.name == node.name)
+                    ? node.name
+                    : DevicePresets.all.first.name,
+                items: DevicePresets.all
+                    .map(
+                      (p) => DropdownMenuItem(
+                        value: p.name,
+                        child: Text('${p.name} (${p.dimensionLabel})'),
+                      ),
+                    )
+                    .toList(),
+                onChanged: (val) {
+                  if (val == null) return;
+                  final preset =
+                      DevicePresets.all.firstWhere((p) => p.name == val);
+                  editor.applyDevicePresetToSelectedFrame(preset);
+                },
+              ),
+              const SizedBox(height: 6),
+              FroogToggle(
+                label: 'Clip Content Inside Frame',
+                value: node.clipContent,
+                onChanged: (v) => editor.updateNode(
+                  node.copyWith(clipContent: v),
+                  recordUndo: true,
+                  persist: true,
+                ),
+              ),
+            ],
+          ),
+
+        FroogSection(
+          title: 'Position & Size',
+          trailing: InkWell(
+            onTap: () => editor.updateNode(
+              node.copyWith(aspectLocked: !node.aspectLocked),
+              persist: true,
+            ),
+            child: Icon(
+              node.aspectLocked ? Icons.link : Icons.link_off,
+              size: 15,
+              color: node.aspectLocked ? FroogTheme.accent : FroogTheme.textMuted,
+            ),
+          ),
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: FroogNumberInput(
+                    label: 'X',
+                    value: node.x,
+                    onChanged: (v) => editor.updateNode(
+                      node.copyWith(x: v),
+                      recordUndo: true,
+                      persist: true,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: FroogNumberInput(
+                    label: 'Y',
+                    value: node.y,
+                    onChanged: (v) => editor.updateNode(
+                      node.copyWith(y: v),
+                      recordUndo: true,
+                      persist: true,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            Row(
+              children: [
+                Expanded(
+                  child: FroogNumberInput(
+                    label: 'W',
+                    min: 8,
+                    value: node.width,
+                    onChanged: (v) => editor.updateNode(
+                      node.copyWith(
+                        width: v,
+                        height: node.aspectLocked && node.width > 0
+                            ? node.height * (v / node.width)
+                            : node.height,
+                      ),
+                      recordUndo: true,
+                      persist: true,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: FroogNumberInput(
+                    label: 'H',
+                    min: 2,
+                    value: node.height,
+                    onChanged: (v) => editor.updateNode(
+                      node.copyWith(
+                        height: v,
+                        width: node.aspectLocked && node.height > 0
+                            ? node.width * (v / node.height)
+                            : node.width,
+                      ),
+                      recordUndo: true,
+                      persist: true,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            FroogSlider(
+              label: 'Rotation',
+              value: node.rotation,
+              min: -180,
+              max: 180,
+              formatter: (v) => '${v.round()}°',
+              onChangeStart: editor.pushUndoSnapshot,
+              onChanged: (v) => editor.updateNode(node.copyWith(rotation: v)),
+            ),
+          ],
+        ),
+
+        if (node.type == NodeType.rectangle ||
+            node.type == NodeType.frame ||
+            node.type == NodeType.image)
+          FroogSection(
+            title: 'Corner Radius',
+            trailing: InkWell(
+              onTap: () => editor.updateNode(
+                node.copyWith(
+                  cornerRadius: node.cornerRadius.copyWith(
+                    uniform: !node.cornerRadius.uniform,
+                  ),
+                ),
+                persist: true,
+              ),
+              child: Text(
+                node.cornerRadius.uniform ? 'Uniform' : '4 Corners',
+                style: FroogTheme.uiText(size: 10, color: FroogTheme.accent),
+              ),
+            ),
+            children: [
+              if (node.cornerRadius.uniform)
+                FroogSlider(
+                  label: 'Radius',
+                  value: node.cornerRadius.topLeft,
+                  min: 0,
+                  max: 120,
+                  formatter: (v) => '${v.round()}px',
+                  onChangeStart: editor.pushUndoSnapshot,
+                  onChanged: (v) => editor.updateNode(
+                    node.copyWith(cornerRadius: CornerRadius.all(v)),
+                  ),
+                )
+              else
+                Column(
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          child: FroogNumberInput(
+                            label: 'TL',
+                            min: 0,
+                            max: 200,
+                            value: node.cornerRadius.topLeft,
+                            onChanged: (v) => editor.updateNode(
+                              node.copyWith(
+                                cornerRadius:
+                                    node.cornerRadius.copyWith(topLeft: v),
+                              ),
+                              recordUndo: true,
+                              persist: true,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: FroogNumberInput(
+                            label: 'TR',
+                            min: 0,
+                            max: 200,
+                            value: node.cornerRadius.topRight,
+                            onChanged: (v) => editor.updateNode(
+                              node.copyWith(
+                                cornerRadius:
+                                    node.cornerRadius.copyWith(topRight: v),
+                              ),
+                              recordUndo: true,
+                              persist: true,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 6),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: FroogNumberInput(
+                            label: 'BL',
+                            min: 0,
+                            max: 200,
+                            value: node.cornerRadius.bottomLeft,
+                            onChanged: (v) => editor.updateNode(
+                              node.copyWith(
+                                cornerRadius:
+                                    node.cornerRadius.copyWith(bottomLeft: v),
+                              ),
+                              recordUndo: true,
+                              persist: true,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: FroogNumberInput(
+                            label: 'BR',
+                            min: 0,
+                            max: 200,
+                            value: node.cornerRadius.bottomRight,
+                            onChanged: (v) => editor.updateNode(
+                              node.copyWith(
+                                cornerRadius:
+                                    node.cornerRadius.copyWith(bottomRight: v),
+                              ),
+                              recordUndo: true,
+                              persist: true,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+            ],
+          ),
+
+        if (node.type == NodeType.text)
+          _buildTextSection(editor, node),
+
+        if (node.type == NodeType.image)
+          FroogSection(
+            title: 'Image Fit',
+            children: [
+              FroogSegmented<ImageFitMode>(
+                values: ImageFitMode.values,
+                selected: node.imageFit,
+                onChanged: (m) => editor.updateNode(
+                  node.copyWith(imageFit: m),
+                  recordUndo: true,
+                  persist: true,
+                ),
+                itemBuilder: (m, isSel) => Text(
+                  m.name.toUpperCase(),
+                  style: FroogTheme.uiText(
+                    size: 10,
+                    color: isSel ? FroogTheme.textPrimary : FroogTheme.textSecondary,
+                  ),
+                ),
+              ),
+            ],
+          ),
+
+        if (node.type == NodeType.frame)
+          FroogSection(
+            title: 'Export Frame',
+            initiallyExpanded: false,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: _exportBtn(
+                      'PNG 2×',
+                      () => _exportPng(context, editor, node, 2.0),
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: _exportBtn(
+                      'PNG 3×',
+                      () => _exportPng(context, editor, node, 3.0),
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: _exportBtn(
+                      'SVG',
+                      () => _exportSvg(context, editor, node),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+      ],
+    );
+  }
+
+  Widget _buildTextSection(EditorController editor, DesignNode node) {
+    final textCtrl = TextEditingController(text: node.text);
+    return FroogSection(
+      title: 'Typography',
+      children: [
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+          decoration: BoxDecoration(
+            color: FroogTheme.surfaceElevated,
+            borderRadius: BorderRadius.circular(FroogTheme.rSmall),
+            border: Border.all(color: FroogTheme.border),
+          ),
+          child: TextField(
+            controller: textCtrl,
+            style: FroogTheme.uiText(size: 11.5),
+            decoration: const InputDecoration(
+              isDense: true,
+              border: InputBorder.none,
+              contentPadding: EdgeInsets.zero,
+            ),
+            onSubmitted: (v) => editor.updateNode(
+              node.copyWith(text: v),
+              recordUndo: true,
+              persist: true,
+            ),
+          ),
+        ),
+        const SizedBox(height: 6),
+        FroogDropdown<String>(
+          value: CdnAssetService.curatedFonts.contains(node.fontFamily)
+              ? node.fontFamily
+              : 'Poppins',
+          items: CdnAssetService.curatedFonts
+              .map((f) => DropdownMenuItem(value: f, child: Text(f)))
+              .toList(),
+          onChanged: (f) {
+            if (f != null) {
+              editor.updateNode(
+                node.copyWith(fontFamily: f),
+                recordUndo: true,
+                persist: true,
+              );
+            }
+          },
+        ),
+        const SizedBox(height: 6),
+        FroogSlider(
+          label: 'Font Size',
+          value: node.fontSize,
+          min: 8,
+          max: 96,
+          formatter: (v) => '${v.round()}px',
+          onChangeStart: editor.pushUndoSnapshot,
+          onChanged: (v) => editor.updateNode(node.copyWith(fontSize: v)),
+        ),
+        FroogSlider(
+          label: 'Weight',
+          value: node.fontWeight.toDouble(),
+          min: 400,
+          max: 800,
+          formatter: (v) => '${(v / 100).round() * 100}',
+          onChangeStart: editor.pushUndoSnapshot,
+          onChanged: (v) => editor.updateNode(
+            node.copyWith(fontWeight: (v / 100).round() * 100),
+          ),
+        ),
+        FroogSegmented<NodeTextAlign>(
+          values: NodeTextAlign.values,
+          selected: node.textAlign,
+          onChanged: (a) => editor.updateNode(
+            node.copyWith(textAlign: a),
+            recordUndo: true,
+            persist: true,
+          ),
+          itemBuilder: (a, isSel) => Icon(
+            switch (a) {
+              NodeTextAlign.left => Icons.format_align_left,
+              NodeTextAlign.center => Icons.format_align_center,
+              NodeTextAlign.right => Icons.format_align_right,
+            },
+            size: 14,
+            color: isSel ? FroogTheme.textPrimary : FroogTheme.textSecondary,
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildStyleTab(
+    BuildContext context,
+    EditorController editor,
+    DesignNode node,
+  ) {
+    return ListView(
+      children: [
+        FroogSection(
+          title: 'Opacity',
+          children: [
+            FroogSlider(
+              label: 'Layer Opacity',
+              value: node.opacity * 100,
+              min: 0,
+              max: 100,
+              formatter: (v) => '${v.round()}%',
+              onChangeStart: editor.pushUndoSnapshot,
+              onChanged: (v) =>
+                  editor.updateNode(node.copyWith(opacity: v / 100.0)),
+            ),
+          ],
+        ),
+        FroogSection(
+          title: node.type == NodeType.icon ? 'Icon Tint' : 'Fill & Gradient',
+          trailing: InkWell(
+            onTap: () => editor.updateNode(
+              node.copyWith(
+                fill: node.fill.copyWith(enabled: !node.fill.enabled),
+              ),
+              recordUndo: true,
+              persist: true,
+            ),
+            child: Icon(
+              node.fill.enabled
+                  ? Icons.visibility_outlined
+                  : Icons.visibility_off_outlined,
+              size: 15,
+              color: FroogTheme.textMuted,
+            ),
+          ),
+          children: [
+            FroogColorRow(
+              label: node.fill.type.name,
+              argbColor: node.fill.color,
+              onTap: () async {
+                final next = await showFroogFillPicker(
+                  context,
+                  initial: node.fill,
+                  allowGradients:
+                      node.type != NodeType.text && node.type != NodeType.icon,
+                );
+                if (next != null) {
+                  editor.updateNode(
+                    node.copyWith(fill: next),
+                    recordUndo: true,
+                    persist: true,
+                  );
+                }
+              },
+            ),
+          ],
+        ),
+        FroogSection(
+          title: 'Border / Stroke',
+          trailing: InkWell(
+            onTap: () => editor.updateNode(
+              node.copyWith(
+                stroke: node.stroke.copyWith(enabled: !node.stroke.enabled),
+              ),
+              recordUndo: true,
+              persist: true,
+            ),
+            child: Icon(
+              node.stroke.enabled ? Icons.check_box : Icons.check_box_outline_blank,
+              size: 15,
+              color: node.stroke.enabled ? FroogTheme.accent : FroogTheme.textMuted,
+            ),
+          ),
+          children: [
+            FroogColorRow(
+              label: 'Stroke',
+              argbColor: node.stroke.color,
+              onTap: () async {
+                final picked = await showFroogFillPicker(
+                  context,
+                  initial: FillStyle(color: node.stroke.color),
+                  allowGradients: false,
+                );
+                if (picked != null) {
+                  editor.updateNode(
+                    node.copyWith(
+                      stroke: node.stroke.copyWith(
+                        color: picked.color,
+                        enabled: true,
+                      ),
+                    ),
+                    recordUndo: true,
+                    persist: true,
+                  );
+                }
+              },
+            ),
+            const SizedBox(height: 6),
+            FroogSlider(
+              label: 'Stroke Width',
+              value: node.stroke.width,
+              min: 0.5,
+              max: 24,
+              formatter: (v) => '${v.toStringAsFixed(1)}px',
+              onChangeStart: editor.pushUndoSnapshot,
+              onChanged: (v) => editor.updateNode(
+                node.copyWith(
+                  stroke: node.stroke.copyWith(width: v, enabled: true),
+                ),
+              ),
+            ),
+            const SizedBox(height: 4),
+            FroogSegmented<StrokeStyleType>(
+              values: StrokeStyleType.values,
+              selected: node.stroke.styleType,
+              onChanged: (t) => editor.updateNode(
+                node.copyWith(
+                  stroke: node.stroke.copyWith(styleType: t, enabled: true),
+                ),
+                recordUndo: true,
+                persist: true,
+              ),
+              itemBuilder: (t, isSel) => Text(
+                t == StrokeStyleType.solid ? 'Solid' : 'Dashed',
+                style: FroogTheme.uiText(
+                  size: 10.5,
+                  color: isSel ? FroogTheme.textPrimary : FroogTheme.textSecondary,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  Widget _buildEffectsTab(
+    BuildContext context,
+    EditorController editor,
+    DesignNode node,
+  ) {
+    return ListView(
+      children: [
+        FroogSection(
+          title: 'Shadow & Glow',
+          trailing: InkWell(
+            onTap: () => editor.updateNode(
+              node.copyWith(
+                shadow: node.shadow.copyWith(enabled: !node.shadow.enabled),
+              ),
+              recordUndo: true,
+              persist: true,
+            ),
+            child: Icon(
+              node.shadow.enabled ? Icons.check_box : Icons.check_box_outline_blank,
+              size: 15,
+              color: node.shadow.enabled ? FroogTheme.accent : FroogTheme.textMuted,
+            ),
+          ),
+          children: [
+            FroogSegmented<bool>(
+              values: const [false, true],
+              selected: node.shadow.isGlow,
+              onChanged: (isGlow) => editor.updateNode(
+                node.copyWith(
+                  shadow: node.shadow.copyWith(
+                    isGlow: isGlow,
+                    enabled: true,
+                    offsetX: isGlow ? 0 : node.shadow.offsetX,
+                    offsetY: isGlow ? 0 : (node.shadow.offsetY == 0 ? 6 : node.shadow.offsetY),
+                  ),
+                ),
+                recordUndo: true,
+                persist: true,
+              ),
+              itemBuilder: (isGlow, isSel) => Text(
+                isGlow ? 'Glow' : 'Drop Shadow',
+                style: FroogTheme.uiText(
+                  size: 10.5,
+                  color: isSel ? FroogTheme.textPrimary : FroogTheme.textSecondary,
+                ),
+              ),
+            ),
+            const SizedBox(height: 6),
+            FroogColorRow(
+              label: 'Color',
+              argbColor: node.shadow.color,
+              onTap: () async {
+                final picked = await showFroogFillPicker(
+                  context,
+                  initial: FillStyle(color: node.shadow.color),
+                  allowGradients: false,
+                );
+                if (picked != null) {
+                  editor.updateNode(
+                    node.copyWith(
+                      shadow: node.shadow.copyWith(
+                        color: picked.color,
+                        enabled: true,
+                      ),
+                    ),
+                    recordUndo: true,
+                    persist: true,
+                  );
+                }
+              },
+            ),
+            const SizedBox(height: 6),
+            FroogSlider(
+              label: 'Blur',
+              value: node.shadow.blur,
+              min: 0,
+              max: 64,
+              formatter: (v) => '${v.round()}px',
+              onChangeStart: editor.pushUndoSnapshot,
+              onChanged: (v) => editor.updateNode(
+                node.copyWith(
+                  shadow: node.shadow.copyWith(blur: v, enabled: true),
+                ),
+              ),
+            ),
+            if (!node.shadow.isGlow) ...[
+              FroogSlider(
+                label: 'Offset X',
+                value: node.shadow.offsetX,
+                min: -32,
+                max: 32,
+                formatter: (v) => '${v.round()}px',
+                onChangeStart: editor.pushUndoSnapshot,
+                onChanged: (v) => editor.updateNode(
+                  node.copyWith(shadow: node.shadow.copyWith(offsetX: v)),
+                ),
+              ),
+              FroogSlider(
+                label: 'Offset Y',
+                value: node.shadow.offsetY,
+                min: -32,
+                max: 32,
+                formatter: (v) => '${v.round()}px',
+                onChangeStart: editor.pushUndoSnapshot,
+                onChanged: (v) => editor.updateNode(
+                  node.copyWith(shadow: node.shadow.copyWith(offsetY: v)),
+                ),
+              ),
+            ],
+          ],
+        ),
+        FroogSection(
+          title: 'Layer Blur',
+          children: [
+            FroogSlider(
+              label: 'Gaussian Blur',
+              value: node.layerBlur,
+              min: 0,
+              max: 24,
+              formatter: (v) => '${v.toStringAsFixed(1)}px',
+              onChangeStart: editor.pushUndoSnapshot,
+              onChanged: (v) => editor.updateNode(node.copyWith(layerBlur: v)),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  Widget _alignBtn(
+    IconData icon,
+    AlignmentAction action,
+    EditorController editor,
+  ) {
+    return InkWell(
+      borderRadius: BorderRadius.circular(4),
+      onTap: () => editor.alignSelected(action),
+      child: Container(
+        width: 38,
+        height: 28,
+        decoration: BoxDecoration(
+          color: FroogTheme.surfaceElevated,
+          borderRadius: BorderRadius.circular(4),
+          border: Border.all(color: FroogTheme.border, width: 0.7),
+        ),
+        child: Icon(icon, size: 15, color: FroogTheme.textSecondary),
+      ),
+    );
+  }
+
+  Widget _exportBtn(String label, VoidCallback onTap) {
+    return OutlinedButton(
+      style: OutlinedButton.styleFrom(
+        side: const BorderSide(color: FroogTheme.border),
+        padding: const EdgeInsets.symmetric(vertical: 6),
+        minimumSize: const Size(0, 30),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(FroogTheme.rSmall),
+        ),
+      ),
+      onPressed: onTap,
+      child: Text(label, style: FroogTheme.uiText(size: 11)),
+    );
+  }
+
+  Future<void> _exportPng(
+    BuildContext context,
+    EditorController editor,
+    DesignNode frame,
+    double ratio,
+  ) async {
+    try {
+      final file = await ExportService.exportFrameToPng(
+        frame: frame,
+        allNodes: editor.nodes,
+        imageCache: editor.imageCache,
+        pixelRatio: ratio,
+      );
+      await ExportService.shareFile(file, '${frame.name} PNG');
+    } catch (e) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('PNG export failed: $e')),
+      );
+    }
+  }
+
+  Future<void> _exportSvg(
+    BuildContext context,
+    EditorController editor,
+    DesignNode frame,
+  ) async {
+    try {
+      final file = await ExportService.exportFrameToSvg(
+        frame: frame,
+        allNodes: editor.nodes,
+      );
+      await ExportService.shareFile(file, '${frame.name} SVG');
+    } catch (e) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('SVG export failed: $e')),
+      );
+    }
+  }
+}
